@@ -110,3 +110,21 @@ fogNear: 60, fogFar: 260
 `neon-racer-3d.html` 实测 122 calls/帧，暂时够用（它没有阴影，主要靠 CanvasTexture），26 栋楼还是独立 Mesh，没动。
 
 没做：交通车（6 辆 × 十几个子 Mesh）还是独立 draw call，估计占 100 左右，是下一个大头。
+
+## 八、移动端性能第三批：交通车合并（2026-12-28）
+
+交通车原来是 6 辆 × 24 个子 Mesh = 144 次 draw call，是最后的大头。做法：
+
+- 用 `buildCar(0xffffff, false)` 造一辆模板车，按材质把部件归成 8 桶
+  （paint / glass / dark / tire / rim / disc / head / tail）
+- 每桶先 `toNonIndexed()` 再 `BufferGeometryUtils.mergeBufferGeometries()` 合成一份几何
+- 每桶一个 `InstancedMesh`，实例数 = 6
+- **漆色用 `instanceColor` 区分**：`setColorAt(i, 颜色)`，6 辆车仍是 6 种颜色
+- 位置每帧走 `writeTrafficInstances()` 写 6 个平移矩阵（`frustumCulled=false`）
+- 交通车状态从 Group 改成 `{x, z, speed}` 纯对象（碰撞判断、重置逻辑跟着改）
+
+实测：181 → **24.4 draw calls/帧**（instances 143.5/帧）。截图核对：路面/护栏/树/山/立柱/主车/交通车都在，
+前车颜色确实不同。原话结论：**InstancedMesh 不要求外观一样，只要几何一样；颜色可 per-instance，材质类型不行。**
+
+注意点：`mergeBufferGeometries` 要求所有几何的索引状态与属性集合一致（ExtrudeGeometry 非索引、Box/Cylinder 索引），
+所以统一 `toNonIndexed()` 后再合；合不上会返回 null 并打 warn。

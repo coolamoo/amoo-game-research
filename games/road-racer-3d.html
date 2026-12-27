@@ -57,6 +57,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 (function () {
   'use strict';
 
@@ -99,6 +100,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   var roadTex, carGroup, wheels = [], trafficCars = [], trees = [], poles = [];
   var isMobileDevice = false;
   var hillInst, poleInst, trunkInst, crownInst;
+  var trafficInst = [];   // 交通车：按材质拆的 InstancedMesh 列表
   var polePos = [], treePos = [];
   var _m4 = new THREE.Matrix4();
   // 自适应分辨率（思路同开源项目 threejs-adaptive-resolution，内联实现，不加依赖）
@@ -364,6 +366,67 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     crownInst.instanceMatrix.needsUpdate = true;
   }
 
+  function buildTrafficInstanced(colors) {
+    var N = CONFIG.traffic;
+    var tpl = buildCar(0xffffff, false);
+    tpl.updateMatrixWorld(true);
+
+    // 按材质归类，合并成每类一份几何
+    var buckets = {};
+    tpl.traverse(function (o) {
+      if (!o.isMesh) return;
+      var m = o.material, key;
+      if (m.transparent) key = 'glass';
+      else if (m.emissive && m.emissive.getHex() === 0xfff2d0) key = 'head';
+      else if (m.emissive && m.emissive.getHex() === 0xff1408) key = 'tail';
+      else if (m.color.getHex() === 0x14161a) key = 'tire';
+      else if (m.color.getHex() === 0xc9d2da) key = 'rim';
+      else if (m.color.getHex() === 0x4a4f55) key = 'disc';
+      else if (m.color.getHex() === 0x0d1013) key = 'dark';
+      else key = 'paint';
+      if (!buckets[key]) buckets[key] = { geos: [], material: m };
+      var g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+      g.applyMatrix4(o.matrixWorld);
+      buckets[key].geos.push(g);
+    });
+
+    trafficCars.length = 0;
+    for (var i = 0; i < N; i++) {
+      trafficCars.push({ x: (i % 2 ? 3.5 : -3.5), z: -60 - i * 52, speed: 18 + Math.random() * 14 });
+    }
+
+    Object.keys(buckets).forEach(function (k) {
+      var b = buckets[k];
+      var merged = mergeBufferGeometries(b.geos, false);
+      if (!merged) { console.warn('traffic merge failed: ' + k); return; }
+      var mat = b.material;
+      if (k === 'paint') {
+        mat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.72, roughness: 0.22, envMapIntensity: 1.25 });
+      }
+      var im = new THREE.InstancedMesh(merged, mat, N);
+      im.frustumCulled = false;
+      if (k === 'paint') im.castShadow = true;
+      scene.add(im);
+      trafficInst.push(im);
+      if (k === 'paint') {
+        for (var i = 0; i < N; i++) im.setColorAt(i, new THREE.Color(colors[i % colors.length]));
+        im.instanceColor.needsUpdate = true;
+      }
+    });
+    writeTrafficInstances();
+  }
+
+  function writeTrafficInstances() {
+    for (var k = 0; k < trafficInst.length; k++) {
+      var im = trafficInst[k];
+      for (var i = 0; i < trafficCars.length; i++) {
+        _m4.makeTranslation(trafficCars[i].x, 0, trafficCars[i].z);
+        im.setMatrixAt(i, _m4);
+      }
+      im.instanceMatrix.needsUpdate = true;
+    }
+  }
+
   function buildWorld() {
     roadTex = makeRoadTexture();
     var road = new THREE.Mesh(
@@ -446,15 +509,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     // 玩家车
     loadPlayerCar();
 
-    // 交通车
-    var colors = [0x2f3a45, 0x8d9095, 0x1d4a63, 0x6a3f2a, 0xd8d2c4, 0x394b2f];
-    for (var c = 0; c < CONFIG.traffic; c++) {
-      var car = buildCar(colors[c % colors.length], false);
-      car.position.set((c % 2 ? 3.5 : -3.5), 0, -60 - c * 52);
-      car.userData.speed = 18 + Math.random() * 14;
-      scene.add(car);
-      trafficCars.push(car);
-    }
+    // 交通车：按材质拆成 InstancedMesh（漆色用 instanceColor 区分）
+    buildTrafficInstanced([0x2f3a45, 0x8d9095, 0x1d4a63, 0x6a3f2a, 0xd8d2c4, 0x394b2f]);
   }
 
   function loadPlayerCar() {
@@ -514,9 +570,11 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     state.dist = 0; state.drift = 0; state.last = 0;
     if (carGroup) { carGroup.position.set(0, 0, 0); carGroup.rotation.set(0, Math.PI, 0); }
     for (var i = 0; i < trafficCars.length; i++) {
-      trafficCars[i].position.set(i % 2 ? 3.5 : -3.5, 0, -70 - i * 55);
-      trafficCars[i].userData.speed = 18 + Math.random() * 14;
+      trafficCars[i].x = i % 2 ? 3.5 : -3.5;
+      trafficCars[i].z = -70 - i * 55;
+      trafficCars[i].speed = 18 + Math.random() * 14;
     }
+    writeTrafficInstances();
     dom.overlay.classList.add('hide');
     updateHud();
   }
@@ -641,19 +699,20 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     // 交通车
     for (var i = 0; i < trafficCars.length; i++) {
       var car = trafficCars[i];
-      car.position.z += (state.v - car.userData.speed) * dt;
-      if (car.position.z > 30) {
-        car.position.z = -240 - Math.random() * 200;
-        car.position.x = (Math.random() > 0.5 ? 1 : -1) * 3.5;
-        car.userData.speed = 16 + Math.random() * 18;
+      car.z += (state.v - car.speed) * dt;
+      if (car.z > 30) {
+        car.z = -240 - Math.random() * 200;
+        car.x = (Math.random() > 0.5 ? 1 : -1) * 3.5;
+        car.speed = 16 + Math.random() * 18;
       }
       // 碰撞：车头车尾 + 横向
-      if (Math.abs(car.position.z) < (CONFIG.carLen + 0.6) * 0.55 &&
-          Math.abs(car.position.x - state.x) < CONFIG.carWid * 0.92) {
+      if (Math.abs(car.z) < (CONFIG.carLen + 0.6) * 0.55 &&
+          Math.abs(car.x - state.x) < CONFIG.carWid * 0.92) {
         gameOver();
         return;
       }
     }
+    writeTrafficInstances();
 
     updateHud();
   }
