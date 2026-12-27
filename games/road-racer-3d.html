@@ -97,6 +97,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   // ===== 三维 =====
   var renderer, scene, camera, clock;
   var roadTex, carGroup, wheels = [], trafficCars = [], trees = [], poles = [];
+  var isMobileDevice = false;
+  var hillInst, poleInst, trunkInst, crownInst;
+  var polePos = [], treePos = [];
+  var _m4 = new THREE.Matrix4();
+  // 自适应分辨率（思路同开源项目 threejs-adaptive-resolution，内联实现，不加依赖）
+  var dprMax = 1.5, dprCur = 1.5, fpsEma = 60, lastFrameT = 0, lastDprChange = 0;
   var sunLight;
 
   function makeEnvTexture() {
@@ -137,9 +143,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   }
 
   function initThree() {
-    var isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || Math.min(window.innerWidth, window.innerHeight) < 600;
+    isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || Math.min(window.innerWidth, window.innerHeight) < 600;
+    var isMobile = isMobileDevice;
     renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
+    dprMax = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2);
+    dprCur = dprMax;
+    renderer.setPixelRatio(dprCur);
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -337,6 +346,24 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     return g;
   }
 
+  function writePoleInstances() {
+    for (var i = 0; i < polePos.length; i++) {
+      _m4.makeTranslation(polePos[i].x, 0.36, polePos[i].z);
+      poleInst.setMatrixAt(i, _m4);
+    }
+    poleInst.instanceMatrix.needsUpdate = true;
+  }
+  function writeTreeInstances() {
+    for (var i = 0; i < treePos.length; i++) {
+      _m4.makeTranslation(treePos[i].x, 1.1, treePos[i].z);
+      trunkInst.setMatrixAt(i, _m4);
+      _m4.makeTranslation(treePos[i].x, 3.6, treePos[i].z);
+      crownInst.setMatrixAt(i, _m4);
+    }
+    trunkInst.instanceMatrix.needsUpdate = true;
+    crownInst.instanceMatrix.needsUpdate = true;
+  }
+
   function buildWorld() {
     roadTex = makeRoadTexture();
     var road = new THREE.Mesh(
@@ -366,14 +393,21 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     ground.position.set(0, -0.06, -300);
     scene.add(ground);
 
-    // 远处山脊
+    // 远处山脊（InstancedMesh：16 座山 1 次 draw call）
     var hillMat = new THREE.MeshStandardMaterial({ color: 0x3a4358, roughness: 1, fog: true });
+    hillInst = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 5), hillMat, 16);
+    hillInst.frustumCulled = false;
     for (var h = 0; h < 16; h++) {
-      var hill = new THREE.Mesh(new THREE.ConeGeometry(38 + Math.random() * 40, 22 + Math.random() * 30, 5), hillMat);
-      hill.position.set((Math.random() - 0.5) * 460, 0, -330 - Math.random() * 150);
-      hill.rotation.y = Math.random() * Math.PI;
-      scene.add(hill);
+      var hy = 22 + Math.random() * 30, hr = 38 + Math.random() * 40;
+      _m4.compose(
+        new THREE.Vector3((Math.random() - 0.5) * 460, 0, -330 - Math.random() * 150),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.random() * Math.PI, 0)),
+        new THREE.Vector3(hr, hy, hr)
+      );
+      hillInst.setMatrixAt(h, _m4);
     }
+    hillInst.instanceMatrix.needsUpdate = true;
+    scene.add(hillInst);
 
     // 护栏
     var railMat = new THREE.MeshStandardMaterial({ color: 0xb9c0c7, metalness: 0.85, roughness: 0.35 });
@@ -384,33 +418,30 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
       scene.add(rail);
     });
 
-    // 立柱
+    // 立柱（InstancedMesh：44 根立柱 1 次 draw call）
     var poleMat = new THREE.MeshStandardMaterial({ color: 0x9aa2a9, metalness: 0.7, roughness: 0.45 });
-    var poleGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.75, 6);
+    poleInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06, 0.06, 0.75, 6), poleMat, 44);
+    poleInst.frustumCulled = false;
     for (var i = 0; i < 44; i++) {
       var side = i % 2 ? 1 : -1;
-      var p = new THREE.Mesh(poleGeo, poleMat);
-      p.position.set(side * (CONFIG.roadW / 2 + 0.35), 0.36, -i * 16);
-      scene.add(p);
-      poles.push(p);
+      polePos.push({ x: side * (CONFIG.roadW / 2 + 0.35), z: -i * 16 });
     }
+    writePoleInstances();
+    scene.add(poleInst);
 
-    // 树
+    // 树（InstancedMesh：树干 + 树冠各 1 次 draw call）
     var trunkMat = new THREE.MeshStandardMaterial({ color: 0x40352a, roughness: 0.95 });
     var leafMat = new THREE.MeshStandardMaterial({ color: 0x2f4a34, roughness: 0.95 });
+    trunkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.22, 2.2, 6), trunkMat, CONFIG.treeCount);
+    crownInst = new THREE.InstancedMesh(new THREE.ConeGeometry(1.5, 4.4, 7), leafMat, CONFIG.treeCount);
+    trunkInst.frustumCulled = false; crownInst.frustumCulled = false;
+    crownInst.castShadow = true;
     for (var t = 0; t < CONFIG.treeCount; t++) {
-      var group = new THREE.Group();
-      var trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 2.2, 6), trunkMat);
-      trunk.position.y = 1.1;
-      var crown = new THREE.Mesh(new THREE.ConeGeometry(1.5, 4.4, 7), leafMat);
-      crown.position.y = 3.6;
-      crown.castShadow = true;
-      group.add(trunk); group.add(crown);
       var sd = t % 2 ? 1 : -1;
-      group.position.set(sd * (CONFIG.roadW / 2 + 5 + Math.random() * 9), 0, -12 - t * 22);
-      scene.add(group);
-      trees.push(group);
+      treePos.push({ x: sd * (CONFIG.roadW / 2 + 5 + Math.random() * 9), z: -12 - t * 22 });
     }
+    writeTreeInstances();
+    scene.add(trunkInst); scene.add(crownInst);
 
     // 玩家车
     loadPlayerCar();
@@ -595,15 +626,17 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     // 路面滚动
     roadTex.offset.y -= state.v * dt * 0.0185;
 
-    // 立柱与树循环
-    for (var p = 0; p < poles.length; p++) {
-      poles[p].position.z += state.v * dt;
-      if (poles[p].position.z > 16) poles[p].position.z -= 44 * 16;
+    // 立柱与树循环（改实例矩阵）
+    for (var p = 0; p < polePos.length; p++) {
+      polePos[p].z += state.v * dt;
+      if (polePos[p].z > 16) polePos[p].z -= 44 * 16;
     }
-    for (var t = 0; t < trees.length; t++) {
-      trees[t].position.z += state.v * dt;
-      if (trees[t].position.z > 24) trees[t].position.z -= CONFIG.treeCount * 22;
+    writePoleInstances();
+    for (var t = 0; t < treePos.length; t++) {
+      treePos[t].z += state.v * dt;
+      if (treePos[t].z > 24) treePos[t].z -= CONFIG.treeCount * 22;
     }
+    writeTreeInstances();
 
     // 交通车
     for (var i = 0; i < trafficCars.length; i++) {
@@ -649,10 +682,29 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     renderer.render(scene, camera);
   }
 
+  function adaptResolution(now) {
+    if (!lastFrameT) { lastFrameT = now; return; }
+    var dtms = now - lastFrameT; lastFrameT = now;
+    if (dtms > 400) return; // 切后台回来的长帧不算
+    var fps = 1000 / Math.max(1, dtms);
+    fpsEma += (fps - fpsEma) * 0.05;
+    if (now - lastDprChange < 1500) return;
+    if (fpsEma < 48 && dprCur > 0.8) {
+      dprCur = Math.max(0.8, dprCur - 0.15);
+      renderer.setPixelRatio(dprCur);
+      lastDprChange = now;
+    } else if (fpsEma > 58 && dprCur < dprMax) {
+      dprCur = Math.min(dprMax, dprCur + 0.1);
+      renderer.setPixelRatio(dprCur);
+      lastDprChange = now;
+    }
+  }
+
   function loop() {
     var dt = Math.min(clock.getDelta(), 0.05);
     if (state.running) update(dt);
     render(dt);
+    adaptResolution(performance.now());
     requestAnimationFrame(loop);
   }
 

@@ -86,3 +86,27 @@ fogNear: 60, fogFar: 260
 
 没做的：树/立柱/山/交通车还是逐个 Mesh（原计划第 4 步，InstancedMesh + mergeGeometries），
 再压一次估计能到 100 以内。测帧率只能上真机，无头里是软件光栅，帧数不作数。
+
+## 七、移动端性能第二批：InstancedMesh + 自适应分辨率（2026-12-28 凌晨）
+
+参考的开源做法：
+- `threejs-adaptive-resolution`（MIT）：按帧时间 EMA 调 pixelRatio，带滞回 —— 这里**内联实现**（不引依赖，保持单文件）
+- three.js 的 `InstancedMesh`：同模型重复物一次 draw call
+
+改了什么（只动了 `road-racer-3d.html`）：
+- 16 座山 → 1 个 InstancedMesh（scale 出随机大小/朝向）
+- 44 根立柱 → 1 个 InstancedMesh（每帧只更新 44 个平移矩阵）
+- 26 棵树（树干 + 树冠）→ 2 个 InstancedMesh
+- 自适应分辨率：`fpsEma < 48` 且冷却 1.5s 时把 pixelRatio 降 0.15（下限 0.8），`fpsEma > 58` 时回升，上限还是手机 1.5 / 桌面 2
+- 这批实例都设了 `frustumCulled = false`（实例矩阵是每帧改的，包围球不准，会被误剔除）
+
+实测（同一套无头测量，390×844 DPR2）：
+| 阶段 | draw calls/帧 |
+|---|---|
+| 原始 | ~488 |
+| 第一批（AA/阴影/材质） | ~265 |
+| 第二批（实例化 + 自适应） | ~181 |
+
+`neon-racer-3d.html` 实测 122 calls/帧，暂时够用（它没有阴影，主要靠 CanvasTexture），26 栋楼还是独立 Mesh，没动。
+
+没做：交通车（6 辆 × 十几个子 Mesh）还是独立 draw call，估计占 100 左右，是下一个大头。

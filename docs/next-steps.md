@@ -11,7 +11,8 @@
 ## 二、移动端
 
 - [x] 移动端性能第一批（antialias off / DPR 1.5 / 阴影降级 / Physical→Standard，2026-12-28，见 tech-notes 六）
-- [ ] 第二批：树/立柱/山/交通车 InstancedMesh + 静态合并，目标 draw call < 100
+- [x] 第二批：树/立柱/山 InstancedMesh + 自适应分辨率（2026-12-28，488→181，见 tech-notes 七）
+- [ ] 第三批：交通车合并（6 辆 × 十几个 mesh），目标 draw call < 100
 
 - [ ] 竖屏布局（`pixel-racer` 已是 320×560，`road-racer` 需要另做一套相机与 HUD）
 - [ ] 虚拟摇杆 + 油门/氮气两键，手指遮挡测试
