@@ -65,3 +65,24 @@ fogNear: 60, fogFar: 260
 - 移动端实测帧率（只在桌面浏览器跑过）
 - GLB 减面与贴图压缩的实际收益
 - 长时间（>3 分钟）运行的数值漂移，尤其敌车生成间隔收到 0.42 之后
+
+## 六、移动端性能（2026-12-28）
+
+用无头 Chromium（390×844，DPR 2，SwiftShader）实测 `road-racer-3d.html`：
+**改动前约 488 draw calls/帧，改后约 265**，并且修掉了一个会冻结游戏的 bug。
+
+改了 4 处（`road-racer-3d.html` 与 `neon-racer-3d.html` 同步）：
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| antialias | true | false（+ powerPreference: high-performance） |
+| pixelRatio | min(DPR, 2) | 手机 min(DPR, 1.5) |
+| 阴影 | PCFSoftShadowMap 1024 | 手机 BasicShadowMap 512 / 桌面 PCFShadowMap 1024 |
+| 材质 | MeshPhysicalMaterial（clearcoat / transmission） | MeshStandardMaterial |
+
+**顺带修掉的 bug**：`wheels[w].children[0].rotation.x` —— GLB 的轮子是叶子节点（没有 children），
+每帧抛 `TypeError`，`update()` 中断、之后不再 requestAnimationFrame → **GLB 一加载完，游戏就卡住不动**。
+这很可能就是"手机上看很卡"的真凶之一。改成：有子节点取第一个，否则用节点自身，并判空。
+
+没做的：树/立柱/山/交通车还是逐个 Mesh（原计划第 4 步，InstancedMesh + mergeGeometries），
+再压一次估计能到 100 以内。测帧率只能上真机，无头里是软件光栅，帧数不作数。

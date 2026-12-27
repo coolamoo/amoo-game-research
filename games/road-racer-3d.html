@@ -137,14 +137,15 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   }
 
   function initThree() {
-    renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    var isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || Math.min(window.innerWidth, window.innerHeight) < 600;
+    renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = isMobile ? THREE.BasicShadowMap : THREE.PCFShadowMap;
     document.getElementById('app').appendChild(renderer.domElement);
 
     scene = new THREE.Scene();
@@ -162,7 +163,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     sunLight = new THREE.DirectionalLight(0xffd7ad, 3.1);
     sunLight.position.set(-26, 22, -46);
     sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.mapSize.set(isMobile ? 512 : 1024, isMobile ? 512 : 1024);
     sunLight.shadow.camera.left = -18;
     sunLight.shadow.camera.right = 18;
     sunLight.shadow.camera.top = 18;
@@ -234,12 +235,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
   function buildCar(paintColor, isPlayer) {
     var g = new THREE.Group();
 
-    var paint = new THREE.MeshPhysicalMaterial({
+    var paint = new THREE.MeshStandardMaterial({
       color: paintColor,
       metalness: 0.72,
-      roughness: 0.30,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
+      roughness: 0.22,
       envMapIntensity: 1.25
     });
 
@@ -261,16 +260,15 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     });
     glassGeo.translate(0, 0.02, -(CONFIG.carWid - 0.22) / 2);
     glassGeo.rotateY(-Math.PI / 2);
-    var glass = new THREE.Mesh(glassGeo, new THREE.MeshPhysicalMaterial({
+    var glass = new THREE.Mesh(glassGeo, new THREE.MeshStandardMaterial({
       color: 0x0f1620, metalness: 0.1, roughness: 0.06,
-      transmission: 0.55, thickness: 0.02, ior: 1.5,
-      transparent: true, opacity: 0.85, envMapIntensity: 1.5
+      transparent: true, opacity: 0.72, envMapIntensity: 1.5
     }));
     g.add(glass);
 
     // 轮胎与轮毂
     var tireMat = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.95, metalness: 0.05 });
-    var rimMat = new THREE.MeshPhysicalMaterial({ color: 0xc9d2da, metalness: 1, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.1 });
+    var rimMat = new THREE.MeshStandardMaterial({ color: 0xc9d2da, metalness: 1, roughness: 0.18 });
     var tireGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.26, 24);
     var rimGeo = new THREE.CylinderGeometry(0.23, 0.23, 0.28, 18);
     var discGeo = new THREE.CylinderGeometry(0.20, 0.20, 0.29, 16);
@@ -439,13 +437,11 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
         o.castShadow = true;
         o.receiveShadow = true;
         var src = o.material;
-        o.material = new THREE.MeshPhysicalMaterial({
+        o.material = new THREE.MeshStandardMaterial({
           map: src.map || null,
           color: src.color ? src.color.clone() : new THREE.Color(0xffffff),
           metalness: 0.55,
-          roughness: 0.35,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.06,
+          roughness: 0.30,
           envMapIntensity: 1.25
         });
       });
@@ -589,7 +585,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
     // 车轮滚动
     var spin = state.v * dt / 0.36;
-    for (var w = 0; w < wheels.length; w++) wheels[w].children[0].rotation.x += spin;
+    for (var w = 0; w < wheels.length; w++) {
+      var wn = wheels[w];
+      if (!wn) continue;
+      var node = (wn.children && wn.children.length) ? wn.children[0] : wn;
+      if (node && node.rotation) node.rotation.x += spin;
+    }
 
     // 路面滚动
     roadTex.offset.y -= state.v * dt * 0.0185;
