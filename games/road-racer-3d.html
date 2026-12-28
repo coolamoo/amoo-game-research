@@ -7,6 +7,7 @@
 <style>
   html,body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
   button,canvas{touch-action:manipulation}
+  .pad,.pad button{touch-action:none}
   input{-webkit-user-select:text;user-select:text}
   html,body{height:100%;margin:0;background:#0b0f14;color:#eef4f9;font-family:-apple-system,Roboto,"PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden;overscroll-behavior:none}
   #app{position:fixed;inset:0}
@@ -94,7 +95,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     themeSpan: 500,      // 每跑多少米换一组「时段 × 天气」场景
     biomeSpan: 1000,     // 每跑多少米换一种地貌（森林/沙漠/草原/山区）
     traffic: 6,
-    treeCount: 26,
+    treeCount: 42,
     fogNear: 60, fogFar: 260,
     carURL: 'https://cdn.jsdelivr.net/gh/Vuena/free-low-poly-toy-cars-cc0@main/GLB/02_muscle/muscle_blue.glb'
   };
@@ -721,11 +722,14 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
   // 不同地貌的路边植被密度：森林/山区满树，草原 1/3，沙漠只剩石头
   var treeEvery = 1;
   function applyBiomeProps(bKey) {
-    var desert = bKey === 'desert';
-    if (trunkInst) trunkInst.visible = !desert;
-    if (crownInst) crownInst.visible = !desert;
-    if (grassInst) grassInst.visible = !desert;
-    treeEvery = (bKey === 'grass') ? 3 : 1;
+    var hasTrees = (bKey === 'forest');
+    var hasGrass = (bKey === 'grass' || bKey === 'forest');
+    var hasRocks = (bKey === 'desert' || bKey === 'mountain');
+    if (trunkInst) trunkInst.visible = hasTrees;
+    if (crownInst) crownInst.visible = hasTrees;
+    if (grassInst) grassInst.visible = hasGrass;
+    if (rockInst) rockInst.visible = hasRocks;
+    treeEvery = 1;
     writeTreeInstances();
   }
 
@@ -903,9 +907,9 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       var rs = r % 2 ? 1 : -1;
       rockPos.push({ x: rs * (CONFIG.roadW / 2 + 2.4 + Math.random() * 10), z: -8 - r * 9 - Math.random() * 4, sc: 0.35 + Math.random() * 0.55, ry: Math.random() * 6.28 });
     }
-    grassInst = new THREE.InstancedMesh(new THREE.ConeGeometry(0.24, 0.6, 4), matLeaf, 70);
+    grassInst = new THREE.InstancedMesh(new THREE.ConeGeometry(0.24, 0.6, 4), matLeaf, 110);
     grassInst.frustumCulled = false;
-    for (var g = 0; g < 70; g++) {
+    for (var g = 0; g < 110; g++) {
       var gs = g % 2 ? 1 : -1;
       grassPos.push({ x: gs * (CONFIG.roadW / 2 + 1.7 + Math.random() * 13), z: -4 - g * 2.7 - Math.random() * 2, sc: 0.6 + Math.random() * 0.9 });
     }
@@ -1197,7 +1201,10 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     else if (boosting) state.v += CONFIG.accel * dt * 0.9;
     else state.v -= CONFIG.engineBrake * dt;
     if (actions.brake) state.v -= CONFIG.brake * dt;
-    state.v = clamp(state.v, 0, vTop);
+    // 氮气结束：高于普通极速的那截不硬切（以前 clamp 到 vMax 会瞬间 399→281 km/h），让它自己慢慢掉回
+    if (boosting) state.v = Math.min(state.v, vTop);
+    else if (state.v > CONFIG.vMax) state.v = Math.max(CONFIG.vMax, state.v - (state.v - CONFIG.vMax) * Math.min(1, 2.5 * dt) - 6 * dt);
+    state.v = clamp(state.v, 0, CONFIG.vMax * 1.42);
 
     // 转向：速度越高转角越小
     var speedFactor = 1 - clamp(state.v / CONFIG.vMax, 0, 1) * 0.62;
@@ -1278,7 +1285,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     }
     for (var g2 = 0; g2 < grassPos.length; g2++) {
       grassPos[g2].z += state.v * dt;
-      if (grassPos[g2].z > 20) grassPos[g2].z -= 190;
+      if (grassPos[g2].z > 20) grassPos[g2].z -= 300;
     }
     writeRockGrass();
 
