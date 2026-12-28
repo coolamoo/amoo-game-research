@@ -182,3 +182,27 @@ fogNear: 60, fogFar: 260
 验证（headless，hook `createGain` 读 gain 值）：启动后 gains `[0.9, 0.042, 0, 0]`；跑起来 → engine 0.072；
 按 n → nitroG 0.096；刹车 → skidG 0.108。ctx.state='running'，无 console 报错；静音按钮 开/关 正常。
 （headless 无音频设备，AnalyserNode 读 RMS 恒 0，不代表没声音——以 gain 值为准。）
+
+## 十一、状态栏重叠修复 + 掠过车音效 + 雨声风声 + 车头灯（2026-12-28，road-racer-3d）
+
+**HUD 重叠**：`#envInfo` / `#btnMute` 原来是 `position:fixed; top:62/92px`，压在 DIST 卡上（截图可见）。
+改成 `.hud{flex-wrap:wrap}` + 内部 `.hudline{flex-basis:100%;justify-content:flex-end}` 作为第二行，
+卡片 bottom=68、第二行 y=76~102，实测不重叠；`.hudline` 不拦触摸，只有按钮 `pointer-events:auto`。
+
+**掠过车「嗖」**：交通车 `car.lastZ` 记录上一帧 z，`lastZ<0 && z>=0 && |dx|<6.5` 触发 `passWhoosh(dx)`：
+白噪 → bandpass 1600→320Hz（0.45s 扫频，模拟多普勒）→ 包络 0.1s 起、0.55s 落，音量 0.24/(1+|dx|*0.85)。
+（相对 z 从负变正 = 从身边超过。）
+
+**雨声/风声**：都在 `initAudio` 里建、循环白噪 → 滤波 → gain。
+雨 `highpass 1100`，`weatherKey==='rain'` 时 0.055；风 `lowpass 400 Q0.7` + 0.16Hz LFO(±0.012)，
+一直 0.016，雪地 0.05。增益在 `updateAudio` 里按 dt 平滑追。
+
+**车头灯（记录）**：`buildCar(paint, isPlayer)` 里本来就有 `SpotLight(0xfff0d0, 2.2, 70, 0.42, 0.5, 1.2)`，
+但**只有 isPlayer 为 true 的分支有**；而 `buildCar(..., true)` 只在 GLB 加载失败时当兜底车用，
+正常路径是 `loadPlayerCar()` 的 GLB 模型（没有灯）→ 所以「晚上车头灯不亮」。
+补法：`buildHeadlights()` 建独立 `headGroup`（SpotLight + target + 两盏发光灯罩球），
+`update()` 里跟 `carGroup` 同样的位置/朝向（`Math.PI - heading*0.9`）；
+主题加 `beamI`：黄昏 0.6 / 夜路 2.8 / 雪地 1.4，`themeValues`/`applyThemeValues` 里插值（跟着昼夜渐变）。
+
+实测：初始主题强制夜路截图，beamI 2.8 vs 0 的灰度差最大 204、0.3~0.45 屏高处均值差 17.6（光斑可见）；
+夜路雨声 gain 0.041（爬向 0.055）、风声 0.016；一趟 700m 内 whoosh 调了 5 次（__gains 7→12）；无报错。

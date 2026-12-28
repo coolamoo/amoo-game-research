@@ -11,7 +11,8 @@
   html,body{height:100%;margin:0;background:#0b0f14;color:#eef4f9;font-family:-apple-system,Roboto,"PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden;overscroll-behavior:none}
   #app{position:fixed;inset:0}
   canvas{display:block;touch-action:none}
-  .hud{position:fixed;top:0;left:0;right:0;padding:10px 12px;display:flex;gap:8px;pointer-events:none;font-variant-numeric:tabular-nums}
+  .hud{position:fixed;top:0;left:0;right:0;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px;pointer-events:none;font-variant-numeric:tabular-nums}
+  .hudline{flex-basis:100%;display:flex;justify-content:flex-end;gap:6px}
   .card{background:rgba(12,16,22,.55);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:6px 10px;flex:1;text-align:center}
   .k{font-size:10px;color:#93a3b3;letter-spacing:1px}
   .v{font-size:20px;font-weight:800}
@@ -33,8 +34,8 @@
   .pad button:active{background:rgba(60,72,86,.92)}
   .pad button.gas{border-color:rgba(80,220,140,.55)}
   .pad button.brake{border-color:rgba(230,80,80,.55)}
-  .envinfo{position:fixed;top:62px;right:10px;z-index:6;background:rgba(12,16,22,.55);border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:5px 10px;font-size:11px;font-weight:700;color:#dce6f0;letter-spacing:1px;pointer-events:none}
-  .mutebtn{position:fixed;top:92px;right:10px;z-index:6;background:rgba(12,16,22,.6);border:1px solid rgba(255,255,255,.16);color:#dce6f0;border-radius:8px;padding:5px 10px;font-size:11px;font-weight:700;letter-spacing:1px}
+  .envinfo{background:rgba(12,16,22,.55);border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:4px 10px;font-size:11px;font-weight:700;color:#dce6f0;letter-spacing:1px}
+  .mutebtn{pointer-events:auto;background:rgba(12,16,22,.6);border:1px solid rgba(255,255,255,.16);color:#dce6f0;border-radius:8px;padding:4px 10px;font-size:11px;font-weight:700;letter-spacing:1px}
   .mutebtn.off{color:#7d8a96;border-color:rgba(255,255,255,.08)}
 </style>
 </head>
@@ -45,11 +46,10 @@
   <div class="card"><div class="k">SPEED</div><div class="v"><span id="kmh">0</span><span style="font-size:11px;color:#93a3b3"> km/h</span></div></div>
   <div class="card"><div class="k">GEAR</div><div class="v" id="gear">N</div></div>
   <div class="card"><div class="k">DIST</div><div class="v"><span id="dist">0</span><span style="font-size:11px;color:#93a3b3"> m</span></div></div>
+  <div class="hudline"><span class="envinfo" id="envInfo">黄昏</span><button class="mutebtn" id="btnMute">声音 开</button></div>
 </div>
 
 <div class="nitro" id="nitroBar"><i></i></div>
-<div class="envinfo" id="envInfo">黄昏</div>
-<button class="mutebtn" id="btnMute">声音 开</button>
 
 <div class="pad">
   <button id="padL">◀</button>
@@ -125,6 +125,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
   // 自适应分辨率（思路同开源项目 threejs-adaptive-resolution，内联实现，不加依赖）
   var dprMax = 1.5, dprCur = 1.5, fpsEma = 60, lastFrameT = 0, lastDprChange = 0;
   var sunLight, hemiLight, pmremGen;
+  var headGroup = null, headBeam = null;   // 玩家车车头灯（GLB 车模没有自带灯，单独挂）
   var matRoad, matShoulder, matGround, matHill, matRail, matPole, matTrunk, matLeaf;
   var themeKey = 'dusk', weatherKey = 'none', themeFade = null;
   var weatherData = {};
@@ -135,19 +136,19 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       fog: 0xc08457, sun: 0xffd7ad, sunI: 3.1, sunOff: [-26, 22, -46],
       hemiSky: 0xbcd2f5, hemiGround: 0x4a3b2e, hemiI: 0.65,
       ground: 0x3d4436, shoulder: 0x6b6157, hill: 0x3a4358, leaf: 0x2f4a34, trunk: 0x40352a,
-      road: 0xffffff, rail: 0xb9c0c7, pole: 0x9aa2a9, weather: 'none', exposure: 1.05 },
+      road: 0xffffff, rail: 0xb9c0c7, pole: 0x9aa2a9, weather: 'none', exposure: 1.05, beamI: 0.6 },
     night: { label: '夜路', sky: ['#05080f', '#0a1224', '#142244', '#1c3057', '#0c1526', '#03050a'],
       glowCore: 'rgba(210,225,255,1)', glowMid: 'rgba(150,180,255,.45)', glowR: 46, cloud: '120,150,200',
       fog: 0x0e1626, sun: 0x9db8ff, sunI: 0.8, sunOff: [-18, 26, -40],
       hemiSky: 0x2a3c5c, hemiGround: 0x14181c, hemiI: 0.5,
       ground: 0x1a2128, shoulder: 0x2c302f, hill: 0x171e2c, leaf: 0x16241c, trunk: 0x1e1a16,
-      road: 0x8f99a8, rail: 0x5a6570, pole: 0x5d666e, weather: 'rain', exposure: 0.88 },
+      road: 0x8f99a8, rail: 0x5a6570, pole: 0x5d666e, weather: 'rain', exposure: 0.88, beamI: 2.8 },
     snow: { label: '雪地', sky: ['#8fa6bf', '#b6c8d8', '#d6e2ec', '#e8eff5', '#cfdae2', '#b9c6d0'],
       glowCore: 'rgba(255,255,255,1)', glowMid: 'rgba(255,255,255,.55)', glowR: 70, cloud: '255,255,255',
       fog: 0xc9d6e0, sun: 0xe6f0ff, sunI: 2.6, sunOff: [-30, 34, -50],
       hemiSky: 0xdbe8f6, hemiGround: 0x8d99a6, hemiI: 0.95,
       ground: 0xe8eef2, shoulder: 0xa9b3bb, hill: 0xc6d3de, leaf: 0x6f8a7c, trunk: 0x4a4038,
-      road: 0xffffff, rail: 0xc9d0d6, pole: 0x9aa2a9, weather: 'snow', exposure: 1.0 }
+      road: 0xffffff, rail: 0xc9d0d6, pole: 0x9aa2a9, weather: 'snow', exposure: 1.0, beamI: 1.4 }
   };
   var THEME_ORDER = ['dusk', 'night', 'snow'];
   var WEATHER_ORDER = ['none', 'rain', 'snow'];
@@ -474,6 +475,25 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     }
   }
 
+  function buildHeadlights() {
+    if (headGroup) return;
+    headGroup = new THREE.Group();
+    headBeam = new THREE.SpotLight(0xfff0d0, 0, 70, 0.42, 0.5, 1.2);
+    headBeam.position.set(0, 0.9, 1.8);
+    headBeam.target.position.set(0, 0.15, 26);
+    headGroup.add(headBeam);
+    headGroup.add(headBeam.target);
+    // 两盏灯罩亮点（发光面片，晚上看得见灯在亮）
+    var lampMat = new THREE.MeshBasicMaterial({ color: 0xfff6e0 });
+    [-0.55, 0.55].forEach(function (sx) {
+      var m = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), lampMat);
+      m.position.set(sx, 0.62, 1.95);
+      headGroup.add(m);
+    });
+    headGroup.rotation.y = Math.PI;
+    scene.add(headGroup);
+  }
+
   function buildFlames() {
     if (flames) return;
     flames = new THREE.Group();
@@ -501,7 +521,8 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       exposure: t.exposure,
       road: new THREE.Color(t.road), shoulder: new THREE.Color(t.shoulder), ground: new THREE.Color(t.ground),
       hill: new THREE.Color(t.hill), rail: new THREE.Color(t.rail), pole: new THREE.Color(t.pole),
-      trunk: new THREE.Color(t.trunk), leaf: new THREE.Color(t.leaf)
+      trunk: new THREE.Color(t.trunk), leaf: new THREE.Color(t.leaf),
+      beam: t.beamI
     };
   }
 
@@ -519,6 +540,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     matPole.color.copy(v.pole);
     matTrunk.color.copy(v.trunk);
     matLeaf.color.copy(v.leaf);
+    if (headBeam) headBeam.intensity = v.beam;
   }
 
   function updateEnvInfo() {
@@ -797,9 +819,42 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     var nitroG = ctx.createGain(); nitroG.gain.value = 0;
     noiseLoop().connect(nitroF); nitroF.connect(nitroG); nitroG.connect(master);
 
+    // 雨声：白噪 → 高通
+    var rainF = ctx.createBiquadFilter();
+    rainF.type = 'highpass'; rainF.frequency.value = 1100;
+    var rainG = ctx.createGain(); rainG.gain.value = 0;
+    noiseLoop().connect(rainF); rainF.connect(rainG); rainG.connect(master);
+
+    // 风声：白噪 → 低通，慢速 LFO 起伏
+    var windF = ctx.createBiquadFilter();
+    windF.type = 'lowpass'; windF.frequency.value = 400; windF.Q.value = 0.7;
+    var windG = ctx.createGain(); windG.gain.value = 0;
+    var windLfo = ctx.createOscillator(); windLfo.frequency.value = 0.16;
+    var windLfoG = ctx.createGain(); windLfoG.gain.value = 0.012;
+    windLfo.connect(windLfoG); windLfoG.connect(windG.gain); windLfo.start();
+    noiseLoop().connect(windF); windF.connect(windG); windG.connect(master);
+
     audio = { ctx: ctx, master: master, eGain: eGain, eFilter: eFilter, osc1: osc1, osc2: osc2,
-              skidG: skidG, skidF: skidF, nitroG: nitroG, nitroF: nitroF, noiseBuf: nb };
+              skidG: skidG, skidF: skidF, nitroG: nitroG, nitroF: nitroF, noiseBuf: nb,
+              rainG: rainG, rainF: rainF, windG: windG, windF: windF };
     return audio;
+  }
+
+  // 路过车「嗖」：白噪带通 1600Hz → 320Hz 扫频，模拟多普勒
+  function passWhoosh(dx) {
+    if (!audio || audio.ctx.state === 'suspended') return;
+    var ctx = audio.ctx, t = ctx.currentTime;
+    var src = ctx.createBufferSource(); src.buffer = audio.noiseBuf; src.loop = true;
+    var f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.5;
+    f.frequency.setValueAtTime(1600, t);
+    f.frequency.exponentialRampToValueAtTime(320, t + 0.45);
+    var g = ctx.createGain();
+    var vol = Math.max(0.03, 0.24 / (1 + Math.abs(dx) * 0.85));
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.10);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+    src.connect(f); f.connect(g); g.connect(audio.master);
+    src.start(t); src.stop(t + 0.6);
   }
 
   function updateAudio(dt) {
@@ -816,6 +871,12 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     audio.skidG.gain.value += (sk - audio.skidG.gain.value) * Math.min(1, 10 * dt);
     var nt = (state.running && state.nitroT > 0) ? 0.16 : 0;
     audio.nitroG.gain.value += (nt - audio.nitroG.gain.value) * Math.min(1, 12 * dt);
+    // 雨声：下雨（夜路）时才响
+    var rg = weatherKey === 'rain' ? 0.055 : 0;
+    audio.rainG.gain.value += (rg - audio.rainG.gain.value) * Math.min(1, 4 * dt);
+    // 风声：一直有很轻的，雪地更强
+    var wg = weatherKey === 'snow' ? 0.05 : 0.016;
+    audio.windG.gain.value += (wg - audio.windG.gain.value) * Math.min(1, 2 * dt);
   }
 
   function crashSound() {
@@ -970,6 +1031,8 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       carGroup.rotation.z = -state.heading * 0.06 * clamp(state.v / 30, 0, 1);
     }
 
+    if (headGroup) { headGroup.position.set(state.x, 0, 0); headGroup.rotation.y = Math.PI - state.heading * 0.9; }
+
     // 氮气尾焰
     buildFlames();
     flames.visible = boosting;
@@ -1014,6 +1077,9 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
         car.x = (Math.random() > 0.5 ? 1 : -1) * 3.5;
         car.speed = 16 + Math.random() * 18;
       }
+      // 掠过：相对 z 从负变正（从身边超过去）时响一声「嗖」
+      if (car.lastZ !== undefined && car.lastZ < 0 && car.z >= 0 && Math.abs(car.x - state.x) < 6.5) passWhoosh(car.x - state.x);
+      car.lastZ = car.z;
       // 碰撞：车头车尾 + 横向
       if (Math.abs(car.z) < (CONFIG.carLen + 0.6) * 0.55 &&
           Math.abs(car.x - state.x) < CONFIG.carWid * 0.92) {
@@ -1151,6 +1217,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
+    buildHeadlights();
     applyTheme('dusk', true, true);
     setWeather('none');
 
