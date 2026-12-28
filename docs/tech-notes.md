@@ -233,3 +233,19 @@ fogNear: 60, fogFar: 260
 
 验证（headless swiftshader 390×844，按住油门直跑）：0 m 黄昏·晴 → 507 m 夜晚·雨 → 1006 m 黎明·晴 → 1505 m 白天·晴，
 console 无报错；截图亮度随之变化（夜雨 142 过渡中、白天 169）。
+
+## 十三、风景细节：远山两层 + 路边石头草丛 + 雨天湿路（2026-12-29，road-racer-3d）
+
+延续「风景参考开源 low-poly 场景」的方向，补了三处最省钱的路边层次：
+
+- **远山第二层** `hillFarInst`：Cones×14，半径 70~150、高 40~95、z −520~−740（原来那层 z −330~−480）。
+  单独材质 `matHillFar`，颜色 = 当前 `hill` 颜色与 `fog` 各混 50% → 被雾吃掉一半，远近有层次。
+- **路边石头** `rockInst`：`DodecahedronGeometry(1,0)` ×22，半径 0.35~0.9，x 在路肩外 2.4~12.4m，z 每 9m 一个；
+  **草丛** `grassInst`：`ConeGeometry(0.24,0.6,4)` ×70，x 1.7~14.7m，z 每 2.7m 一个。
+  两者直接复用 `matHill` / `matLeaf` 材质 → 自动跟着时段/天气变色，不额外写颜色逻辑。
+  每帧像树一样 `z += v*dt`，过 z>20 回收（石头 −200，草丛 −190），`writeRockGrass()` 写实例矩阵。
+- **雨天湿路**：`buildLook` 加 `wet`（rain=1），经 `themeValues` 进插值；`applyThemeValues` 里
+  `matRoad.roughness = 0.88 − 0.33*wet`、`metalness = 0.02 + 0.22*wet` → 下雨路面更亮更反光，渐变换天气时也跟着渐。
+
+成本：+3 次 draw call。实测 `/tmp/perf4.py`：**24.4 → 29.7 calls/帧**（含车头灯 2 个灯罩面片），instances 232.6/帧，仍远低于 100。
+无头按住油门 12s：黄昏·晴，dist 28，console 无报错。
