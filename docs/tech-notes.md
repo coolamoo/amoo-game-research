@@ -206,3 +206,30 @@ fogNear: 60, fogFar: 260
 
 实测：初始主题强制夜路截图，beamI 2.8 vs 0 的灰度差最大 204、0.3~0.45 屏高处均值差 17.6（光斑可见）；
 夜路雨声 gain 0.041（爬向 0.055）、风声 0.016；一趟 700m 内 whoosh 调了 5 次（__gains 7→12）；无报错。
+
+## 十二、时段 × 天气 拆成两个独立维度（2026-12-29，road-racer-3d）
+
+用户说「下雨天不一定是夜晚，可以昼夜交替加天气变成多种场景变化，风景可以根据开源项目来设计」。
+
+**参考的开源项目**（都读过 README/源码结构）：
+- `LakshmanChelliah/EndlessChase` —— 明确写 "time of day (dawn·midday·golden hour·dusk·night) × weather (clear·overcast·rain·thunderstorm·fog·snow) 的矩阵，
+  sky / sun shadows / fog / particles 全部跟着走"。**主要借鉴：矩阵式组合，而不是「一个主题=一套天气」。**
+- `@overworld-engine/environment` —— timeOfDay(0~1) 的阶段（dawn/day/dusk/night）+ 独立天气轮换，`getDaylightFactor` 做平滑插值。
+- `StarKnightt/nightdrive` —— 用 keyframe 表（golden hour→sunset→dusk→night→dawn→sunrise，每行 sun/hemi/fog/exp/star…）做昼夜插值，星空是随机点。
+- `thepc101/CLoSE-LLM-Cars` —— 地域/生物群系驱动天气（雨雪雾），跨场景的「世界」由区域参数决定。
+
+**这版怎么改的**：
+- 原来 `THEMES` 把「黄昏/夜路/雪地」当 3 个平级主题（夜路绑死 rain、雪地绑死 snow）→ 拆成
+  `TODS`（4 个时段配色板：dawn 黎明 / day 白天 / dusk 黄昏 / night 夜晚，sky 改成数字色）+
+  `buildLook(tod, weather)` 天气滤镜：rain 把天空往灰蓝 0x4d5560 混 55%、sunI×0.45、ground 压暗、glowR 缩到 1/4；
+  snow 把 ground/shoulder/hill/leaf 往白调、fog 往白、sky 灰化 45%、sunI×0.85。
+- `SCHEDULE` 表（8 组，每 `CONFIG.themeSpan = 500` 米换一组，循环）：
+  黄昏·晴 → 夜晚·雨 → 黎明·晴 → 白天·晴 → 白天·雨 → 黄昏·雨 → 夜晚·晴 → 白天·雪
+  → 同一天气出现在多个时段（雨在夜/白天/黄昏都会遇到）。
+- `applyScene(tod, w)` 取代 `applyTheme`：天空贴图立即换（CanvasTexture→PMREM），
+  光照/材质色 `themeFade` 2.5 秒插值；`updateEnvInfo` 显示「白天 · 雨」。
+- 顺手加了夜晚星空：`buildLook` 给 `stars`（night 1 / dawn 0.25），makeEnvTexture 夜空随机撒 150 颗白点到 canvas。
+- makeEnvTexture 的 sky 由 hex 字符串改成数字色 + `hexCss()`，否则没法混色。
+
+验证（headless swiftshader 390×844，按住油门直跑）：0 m 黄昏·晴 → 507 m 夜晚·雨 → 1006 m 黎明·晴 → 1505 m 白天·晴，
+console 无报错；截图亮度随之变化（夜雨 142 过渡中、白天 169）。
