@@ -334,3 +334,41 @@ CDP 的 `Input.dispatchTouchEvent` 不走手势识别器，所以之前测试通
 - 草原：没有树，只有草（草丛 70→110，范围 300m）
 - 山区：没有树没有草，只有山和石头
 `applyBiomeProps` 改成 4 个布尔：hasTrees = forest；hasGrass = grass|forest；hasRocks = desert|mountain。
+
+## 十七、双人口令联机 + 选车下拉（2026-12-29，road-racer-3d）
+
+**参考**：mohali11/coil（单文件 + 4 位口令，PeerJS 公共信令，无服务器）、
+arifulislamat/p2p-maze-shooter（host 权威 / guest 只发输入）、
+dduerinckx/sleep-token-3d-chess（口令 = peer id 前缀）、
+TheRealMarcusChiu/birdseye-arena（房间码冲突重试、输入限流）。
+结论：单文件里能放的最小联机层就是 PeerJS 1.5.4（CDN 全局 `Peer`，不用 npm）。
+
+**实现**（约 180 行，全部在文件内）：
+- 口令归一化成大写字母数字，3~8 位。host 用固定 peer id `amoo-racer-<CODE>` 占位，
+  guest 用随机 id `peer.connect('amoo-racer-<CODE>')` → 一个口令就是一个房间。
+- 公共信令 0.peerjs.com，STUN 用 google 的；无 TURN，遇对称 NAT 会失败（已给错误文案）。
+- 双方连上后各自倒计时 3-2-1-GO（本地计时，无同步时钟），然后 reset() 开局。
+- 同步协议只有 3 条：`{t:'s',d}`（每 100ms 报里程）、`{t:'fin',d,r}`（到达/撞车/超时）。
+  不传位置（这条赛道是直线，比的就是里程），所以没有插值/预测。
+- 终点 `CONFIG.finishDist = 8000`（themeSpan 500 × 8 组 = 4000m 一轮 → 两遍），
+  限时 `CONFIG.raceTime = 150` 秒；先到 8000m 或时间到里程多者胜。
+- 撞车：自己撞了发 `r:'crash'`，对方收到后提示「对手撞车了，你跑完就是胜利」继续跑。
+  撞车方判负。
+- HUD 第二行加一个 `#mpInfo`：`双人 · 你 x/8000m · 对手 y m · 剩 Ns`。
+
+**选车下拉**：`CARS` 数组 7 项 → 默认肌肉蓝（CDN）+ `../assets/cars/*.glb`（仓库里的 5 个，
+police/fire_red/icecream_pink/monster_orange + agata）+ hypercar。
+- `loadPlayerCar(url, useDraco)`：换车前 `scene.remove(carGroup)`、清 wheels。
+- 各车模尺寸差异大（monster 2.74 宽 2.71 高，police 1.95×1.57，agata 33 mesh 且**没有 wheel_ 节点**）
+  → 统一用 `4.4 / size.z` 归一化车长，再按 box 居中 + 贴地；轮子按名字包含 `wheel_fl` 等查（大小写不敏感），
+  查不到就空数组（不报错）。
+- **hypercar.glb 是 Draco 压缩的**，裸 GLTFLoader 会报 `No DRACOLoader instance provided`
+  → 按需 `setDRACOLoader(new DRACOLoader())`，decoder 路径 `three@0.149.0/examples/jsm/libs/draco/`
+  （draco_wasm_wrapper.js + draco_decoder.wasm 都在，200）。
+- 选中的车存 localStorage `roadrace.car`。
+
+**验证（本地 http.server + 无头 Chromium）**
+- 两个页面：A 创建 TEST77 → B 输入 TEST77 加入 → 双方 countBox 显示 3 → 4s 后 overlay 隐藏、
+  mpInfo 出现「双人 · 你 0/8000m · 对手 0m · 剩 150s」，各自跑动后双方里程互相刷新（1m/2m），
+  无 console error（只有 favicon 404）。
+- 选车切换 hypercar/fire_red/agata 均成功 load（服务端日志有请求），无 pageerror。
