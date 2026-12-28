@@ -34,6 +34,8 @@
   .pad button.gas{border-color:rgba(80,220,140,.55)}
   .pad button.brake{border-color:rgba(230,80,80,.55)}
   .envinfo{position:fixed;top:62px;right:10px;z-index:6;background:rgba(12,16,22,.55);border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:5px 10px;font-size:11px;font-weight:700;color:#dce6f0;letter-spacing:1px;pointer-events:none}
+  .mutebtn{position:fixed;top:92px;right:10px;z-index:6;background:rgba(12,16,22,.6);border:1px solid rgba(255,255,255,.16);color:#dce6f0;border-radius:8px;padding:5px 10px;font-size:11px;font-weight:700;letter-spacing:1px}
+  .mutebtn.off{color:#7d8a96;border-color:rgba(255,255,255,.08)}
 </style>
 </head>
 <body>
@@ -47,6 +49,7 @@
 
 <div class="nitro" id="nitroBar"><i></i></div>
 <div class="envinfo" id="envInfo">黄昏</div>
+<button class="mutebtn" id="btnMute">声音 开</button>
 
 <div class="pad">
   <button id="padL">◀</button>
@@ -749,6 +752,93 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     return '6';
   }
 
+  // ===== 音效：Web Audio 纯代码合成（无外部音频文件）=====
+  var audio = null;
+  var soundOn = true;
+
+  function initAudio() {
+    if (audio) return audio;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    var ctx = new AC();
+    var master = ctx.createGain();
+    master.gain.value = soundOn ? 0.9 : 0;
+    master.connect(ctx.destination);
+
+    // 引擎：锯齿 + 方波 → 低通
+    var eGain = ctx.createGain(); eGain.gain.value = 0;
+    var eFilter = ctx.createBiquadFilter();
+    eFilter.type = 'lowpass'; eFilter.frequency.value = 420; eFilter.Q.value = 1.2;
+    var osc1 = ctx.createOscillator(); osc1.type = 'sawtooth'; osc1.frequency.value = 52;
+    var osc2 = ctx.createOscillator(); osc2.type = 'square'; osc2.frequency.value = 26;
+    osc1.connect(eFilter); osc2.connect(eFilter);
+    eFilter.connect(eGain); eGain.connect(master);
+    osc1.start(); osc2.start();
+
+    // 共用噪声缓冲
+    var nb = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 2), ctx.sampleRate);
+    var nd = nb.getChannelData(0);
+    for (var i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    function noiseLoop() {
+      var src = ctx.createBufferSource();
+      src.buffer = nb; src.loop = true; src.start();
+      return src;
+    }
+
+    // 刹车胎噪
+    var skidF = ctx.createBiquadFilter();
+    skidF.type = 'bandpass'; skidF.frequency.value = 1700; skidF.Q.value = 0.9;
+    var skidG = ctx.createGain(); skidG.gain.value = 0;
+    noiseLoop().connect(skidF); skidF.connect(skidG); skidG.connect(master);
+
+    // 氮气喷流
+    var nitroF = ctx.createBiquadFilter();
+    nitroF.type = 'highpass'; nitroF.frequency.value = 1100;
+    var nitroG = ctx.createGain(); nitroG.gain.value = 0;
+    noiseLoop().connect(nitroF); nitroF.connect(nitroG); nitroG.connect(master);
+
+    audio = { ctx: ctx, master: master, eGain: eGain, eFilter: eFilter, osc1: osc1, osc2: osc2,
+              skidG: skidG, skidF: skidF, nitroG: nitroG, nitroF: nitroF, noiseBuf: nb };
+    return audio;
+  }
+
+  function updateAudio(dt) {
+    if (!audio) return;
+    if (audio.ctx.state === 'suspended') return;
+    var r = clamp(state.v / CONFIG.vMax, 0, 1.4);
+    var f = 46 + r * 150;
+    audio.osc1.frequency.value += (f - audio.osc1.frequency.value) * Math.min(1, 6 * dt);
+    audio.osc2.frequency.value = audio.osc1.frequency.value * 0.5;
+    audio.eFilter.frequency.value = 340 + r * 1500;
+    var eg = state.running ? (0.035 + r * 0.085) : 0;
+    audio.eGain.gain.value += (eg - audio.eGain.gain.value) * Math.min(1, 8 * dt);
+    var sk = (state.running && actions.brake && state.v > 8) ? (0.09 + 0.11 * r) : 0;
+    audio.skidG.gain.value += (sk - audio.skidG.gain.value) * Math.min(1, 10 * dt);
+    var nt = (state.running && state.nitroT > 0) ? 0.16 : 0;
+    audio.nitroG.gain.value += (nt - audio.nitroG.gain.value) * Math.min(1, 12 * dt);
+  }
+
+  function crashSound() {
+    if (!audio || audio.ctx.state === 'suspended') return;
+    var ctx = audio.ctx, t = ctx.currentTime;
+    var src = ctx.createBufferSource(); src.buffer = audio.noiseBuf;
+    var f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 620;
+    var g = ctx.createGain();
+    g.gain.setValueAtTime(0.55, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+    src.connect(f); f.connect(g); g.connect(audio.master);
+    src.start(t); src.stop(t + 0.72);
+
+    var o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(120, t);
+    o.frequency.exponentialRampToValueAtTime(42, t + 0.35);
+    var og = ctx.createGain();
+    og.gain.setValueAtTime(0.5, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+    o.connect(og); og.connect(audio.master);
+    o.start(t); o.stop(t + 0.52);
+  }
+
   // ===== 逻辑 =====
   function reset() {
     state.running = true;
@@ -768,6 +858,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
 
   function gameOver() {
     state.running = false;
+    crashSound();
     var score = Math.floor(state.dist);
     var last = state.board.length ? state.board[state.board.length - 1].score : -1;
     showOver(score, score > 0 && (state.board.length < 8 || score > last));
@@ -983,6 +1074,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     if (state.running) update(dt);
     updateWeather(dt);
     updateThemeFade(dt);
+    updateAudio(dt);
     render(dt);
     adaptResolution(performance.now());
     requestAnimationFrame(loop);
@@ -1044,6 +1136,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     dom.padNitro = document.getElementById('padNitro');
     dom.nitroBar = document.getElementById('nitroBar');
     dom.envInfo = document.getElementById('envInfo');
+    dom.btnMute = document.getElementById('btnMute');
 
 
     initThree();
@@ -1061,9 +1154,25 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     applyTheme('dusk', true, true);
     setWeather('none');
 
+    soundOn = load('roadrace.sound', true) !== false;
+    dom.btnMute.textContent = soundOn ? '声音 开' : '声音 关';
+    dom.btnMute.classList.toggle('off', !soundOn);
+    dom.btnMute.addEventListener('click', function () {
+      soundOn = !soundOn;
+      save('roadrace.sound', soundOn);
+      dom.btnMute.textContent = soundOn ? '声音 开' : '声音 关';
+      dom.btnMute.classList.toggle('off', !soundOn);
+      if (audio) audio.master.gain.value = soundOn ? 0.9 : 0;
+    });
+
     bindKeyboard();
     bindTouch();
-    dom.startBtn.onclick = function () { dom.title.textContent = '公路飞驰'; reset(); };
+    dom.startBtn.onclick = function () {
+      dom.title.textContent = '公路飞驰';
+      initAudio();
+      if (audio && audio.ctx.state === 'suspended') audio.ctx.resume();
+      reset();
+    };
     document.addEventListener('visibilitychange', function () {
       actions.left = actions.right = actions.gas = actions.brake = false;
       clock.getDelta();

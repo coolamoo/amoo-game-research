@@ -166,3 +166,19 @@ fogNear: 60, fogFar: 260
 
 验证（headless swiftshader 390×844，按住油门直跑）：0 m 黄昏 → **705 m 夜路·雨** → **1412 m 雪地·雪**，console 无报错；
 三主题截图平均亮度 156 / 106 / 142（夜路那张拍在过渡中，所以没到最暗）。
+
+## 十、声音：Web Audio 纯代码合成（2026-12-28，road-racer-3d）
+
+用户问「是不是没了音响」→ 查全部 9 次提交，`AudioContext` / `new Audio` 一次都没有，从来没做过（next-steps「五、声音」两条一直没勾）。于是补上。
+
+- **引擎**：`sawtooth`（f=46+r*150）+ `square`（f×0.5）→ `lowpass`（340+r*1500）→ gain（0.035+r*0.085）。
+  r = v/vMax，氮气超速可到 1.4。
+- **刹车胎噪**：循环白噪声 → bandpass 1700 → gain，仅 `actions.brake && v>8` 时 0.09+r*0.11。
+- **氮气喷流**：循环白噪声 → highpass 1100 → gain，`nitroT>0` 时 0.16。
+- **碰撞**：低通轰（620Hz 噪声 0.7s 衰减）+ 120→42Hz 正弦 0.5s，在 `gameOver()` 里触发。
+- 音频在点「上路」时才 `new AudioContext()` + `resume()`（浏览器要求用户手势）；右上角「声音 开/关」按钮切 master gain（存 localStorage `roadrace.sound`）。
+- 噪声缓冲只建一次（2s），两条 loop 源复用。
+
+验证（headless，hook `createGain` 读 gain 值）：启动后 gains `[0.9, 0.042, 0, 0]`；跑起来 → engine 0.072；
+按 n → nitroG 0.096；刹车 → skidG 0.108。ctx.state='running'，无 console 报错；静音按钮 开/关 正常。
+（headless 无音频设备，AnalyserNode 读 RMS 恒 0，不代表没声音——以 gain 值为准。）
