@@ -21,8 +21,8 @@
   .board div.me{background:#1c2836;color:#eef4f9}
   .board div{display:flex;justify-content:space-between;font-size:13px;color:#a9b8c6;padding:3px 6px;border-radius:6px}
   input.name{background:#0e141b;border:1px solid #26313c;color:#eef4f9;border-radius:10px;padding:10px 12px;font-size:15px;width:170px;text-align:center}
-  .pad{position:fixed;left:8px;right:8px;bottom:calc(24px + env(safe-area-inset-bottom, 0px));display:grid;grid-template-columns:repeat(5,1fr);gap:8px;z-index:5}
-  .nitro{position:fixed;left:12px;right:12px;bottom:calc(96px + env(safe-area-inset-bottom, 0px));height:8px;background:rgba(10,14,20,.7);border:1px solid rgba(120,90,255,.35);border-radius:5px;overflow:hidden;z-index:5}
+  .pad{position:fixed;left:8px;right:8px;bottom:calc(84px + env(safe-area-inset-bottom, 0px));display:grid;grid-template-columns:repeat(5,1fr);gap:8px;z-index:5}
+  .nitro{position:fixed;left:12px;right:12px;bottom:calc(156px + env(safe-area-inset-bottom, 0px));height:8px;background:rgba(10,14,20,.7);border:1px solid rgba(120,90,255,.35);border-radius:5px;overflow:hidden;z-index:5}
   .nitro i{display:block;height:100%;width:0;background:linear-gradient(90deg,#5b6cff,#7b5cff);transition:width .1s linear}
   .nitro.ready i{background:linear-gradient(90deg,#ffb300,#ffe066)}
   .pad button.nitrobtn{border-color:rgba(120,90,255,.55)}
@@ -46,8 +46,8 @@
 <div class="pad">
   <button id="padL">◀</button>
   <button id="padR">▶</button>
-  <button id="padGas" class="gas">油门</button>
   <button id="padBrake" class="brake">刹车</button>
+  <button id="padGas" class="gas">油门</button>
   <button id="padNitro" class="nitrobtn">氮气</button>
 </div>
 
@@ -109,6 +109,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
   var isMobileDevice = false;
   var hillInst, poleInst, trunkInst, crownInst;
   var trafficInst = [];   // 交通车：按材质拆的 InstancedMesh 列表
+  var flames = null;      // 氮气尾焰（玩家车）
   var polePos = [], treePos = [];
   var _m4 = new THREE.Matrix4();
   // 自适应分辨率（思路同开源项目 threejs-adaptive-resolution，内联实现，不加依赖）
@@ -435,6 +436,22 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     }
   }
 
+  function buildFlames() {
+    if (flames) return;
+    flames = new THREE.Group();
+    var outerMat = new THREE.MeshBasicMaterial({ color: 0x2f9cff, transparent: true, opacity: 0.95, depthWrite: false });
+    var innerMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false });
+    [-0.42, 0.42].forEach(function (fx) {
+      var o = new THREE.Mesh(new THREE.ConeGeometry(0.26, 1.8, 8), outerMat);
+      o.rotation.x = Math.PI / 2; o.position.set(fx, 0.55, 3.05);
+      var i = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.8, 6), innerMat);
+      i.rotation.x = Math.PI / 2; i.position.set(fx, 0.55, 2.58);
+      flames.add(o); flames.add(i);
+    });
+    flames.visible = false;
+    scene.add(flames);
+  }
+
   function buildWorld() {
     roadTex = makeRoadTexture();
     var road = new THREE.Mesh(
@@ -695,6 +712,16 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       carGroup.position.x = state.x;
       carGroup.rotation.y = Math.PI - state.heading * 0.9;
       carGroup.rotation.z = -state.heading * 0.06 * clamp(state.v / 30, 0, 1);
+    }
+
+    // 氮气尾焰
+    buildFlames();
+    flames.visible = boosting;
+    if (boosting) {
+      flames.position.set(state.x, 0, 0);
+      flames.rotation.y = -state.heading * 0.9;
+      flames.scale.z = 0.85 + Math.random() * 0.5;
+      flames.scale.x = 0.9 + Math.random() * 0.2;
     }
 
     // 车轮滚动
