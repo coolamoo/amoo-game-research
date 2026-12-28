@@ -310,3 +310,27 @@ HUD 标签变成「森林 · 黄昏 · 晴」。
 
 **验证**：把 themeSpan/biomeSpan 临时改成 30/60 跑（test 副本）→ 标签按 森林→沙漠→草原→山区 循环、每条 8 组时段天气循环，console 无报错；
 夜场星场 opacity 0.95、打方向时 rotation.y −1.12、横向 position.x −0.10（跟着车走）。
+
+## 十六、真机反馈修正：双指/氮气减速/地貌植被（2026-12-29，road-racer-3d）
+
+用「桥」（Agent-VScreen 副屏 + com.android.browser）在真机上玩了一遍：打开 URL → 上路 → press 油门 4s → tap 氮气。
+看到：120 km/h（4s/217m）→ 氮气后 150 km/h（420m）→ 氮气结束几秒后 131（松油门自然减速）→ 再踩油门 31（已从 131 掉下来后起步）。
+也看到了地貌切换：**沙漠 · 黎明 · 晴**（跑过 1000m 时切）。
+
+**1）真机双指仍无效 → touch-action**
+上一版把按钮设成 `touch-action:manipulation`（= 允许 pinch-zoom）。Chrome Android 上第二根手指按下时会被当成捏合手势 →
+发 `pointercancel`，第一根的 `actions.gas` 被清掉 → 「按着油门点氮气没反应」。
+CDP 的 `Input.dispatchTouchEvent` 不走手势识别器，所以之前测试通过了、真机却失败。
+改成 `.pad, .pad button { touch-action:none }`，同时 `html,body{touch-action:none}`。vscreen 没有多指接口，这项只能真手复测。
+
+**2）氮气结束速度硬砍**
+`state.v = clamp(state.v, 0, vTop)`，氮气一结束 vTop 从 1.42× 掉回 1× → 399 km/h 瞬间变 281 km/h（用户说的「三百多降到 200 多」）。
+改为：boosting 时仍 Math.min；不 boosting 且 v > vMax 时
+`v = max(vMax, v - (v-vMax)*min(1,2.5dt) - 6dt)` → 从 300 每帧慢慢掉，实测 300→295→291→288→286→284（约 2 秒落回 284）。
+
+**3）地貌植被按用户要求**
+- 森林：42 棵树（26→42），有草
+- 沙漠：没有树没有草，只有石头（+ 沙色地面）
+- 草原：没有树，只有草（草丛 70→110，范围 300m）
+- 山区：没有树没有草，只有山和石头
+`applyBiomeProps` 改成 4 个布尔：hasTrees = forest；hasGrass = grass|forest；hasRocks = desert|mountain。
