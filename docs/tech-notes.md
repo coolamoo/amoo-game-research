@@ -277,3 +277,36 @@ CDP 触摸实测：按住油门 16s（124 km/h）→ 第二指按氮气 → 能�
 无头实测：氮气中 fx 非透明像素 1452→1912，平时 0。
 
 ---
+
+## 十五、星空改成 3D 星场（跟着车转）+ 地貌轴（森林/沙漠/草原/山区）（2026-12-29，road-racer-3d）
+
+用户：晚上星星不跟着车变化；场景可以从森林→沙漠→草原→山区去更新。
+
+**参考（开源）**
+- three.js 官方 `three/addons/objects/Sky.js`（Preetham 大气散射天穹，含 nightsky 项）—— 说明业界「天」要由 shader 跟着 sunPosition 变化而不是贴图，
+  我们这版没上 shader，只把「星星」挪出贴图。
+- `StarKnightt/nightdrive`：`THREE.Points` 星 + 月亮 + 时间轴 keyframe。
+- `kdinosaur/astrophotographer`：SphereGeometry/Points + 鼠标视差（整个 universe group 跟着转）。
+- Shane Brumback 的 three.js star field 教程：Points 一 draw call 画几千颗星 + per-star twinkle。
+- 之前用过的 `LakshmanChelliah/EndlessChase`（time × weather 矩阵）继续沿用。
+
+**1）星空 3D 化**
+原来星星是画在 equirect CanvasTexture（scene.background）上的——它属于「背景贴图」，除相机朝向几乎不动 → 车怎么开星星都是死的。
+改成 `buildStars()`：420 颗 `THREE.Points` 撒在 R=380 的半球上（`y = 0.05 + pow(rand,0.7)*0.9` 偏地面），
+顶点色 0.45~1 的亮度差，`sizeAttenuation:false`（像素大小固定 2.1），`fog:false`、`depthWrite:false`、renderOrder -1。
+`update()`：`starField.rotation.y = state.heading * 1.6`（打方向时星空跟着转）、`starField.position.x = state.x * 0.6`（横向视差）。
+透明度进 look：`themeValues.stars`（night 1 / dawn 0.25）→ `starField.material.opacity = v.stars * 0.95`，跟着 2.5s 渐变。
+并把 canvas 里烘焙的 150 颗星星删了（避免双重）。
+
+**2）地貌第三条轴**
+原来「场景」= 时段 × 天气（schedule 8 组 × 500m）。现在加第三个轴：
+`BIOMES = ['forest','desert','grass','mountain']`，`CONFIG.biomeSpan = 1000` 米换一种。
+`buildLook(tod, weather, biome)`：在天气滤镜**之前**调色（这样下雪/下雨还会照常覆盖）——
+desert 地面/山往沙色 0xd8b87a 混 85%、树叶偏黄绿；grass 地面偏鲜绿 0x6f9a4a；
+mountain 地面/山偏岩灰 0x6f757a、树深绿。`applyBiomeProps()` 控制植被密度：
+沙漠藏掉树干/树冠/草丛（只剩石头），草原 `treeEvery = 3`（`writeTreeInstances` 里把 i%3 的实例矩阵设成 0 缩放），森林/山区满树。
+4×8=32 组组合，8000 米一轮（森林 0-1km 黄昏晴→夜雨，沙漠 1-2km 黎明晴→白天晴，草原 2-3km 白天雨→黄昏雨，山区 3-4km 夜晚晴→白天雪）。
+HUD 标签变成「森林 · 黄昏 · 晴」。
+
+**验证**：把 themeSpan/biomeSpan 临时改成 30/60 跑（test 副本）→ 标签按 森林→沙漠→草原→山区 循环、每条 8 组时段天气循环，console 无报错；
+夜场星场 opacity 0.95、打方向时 rotation.y −1.12、横向 position.x −0.10（跟着车走）。

@@ -92,6 +92,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     carWid: 1.85,
     camDist: 7.4, camHeight: 2.15,
     themeSpan: 500,      // 每跑多少米换一组「时段 × 天气」场景
+    biomeSpan: 1000,     // 每跑多少米换一种地貌（森林/沙漠/草原/山区）
     traffic: 6,
     treeCount: 26,
     fogNear: 60, fogFar: 260,
@@ -133,7 +134,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
   var fxCtx = null, fxW = 0, fxH = 0, fxDirty = false, fxLines = null;
   var headGroup = null, headBeam = null;   // 玩家车车头灯（GLB 车模没有自带灯，单独挂）
   var matRoad, matShoulder, matGround, matHill, matRail, matPole, matTrunk, matLeaf;
-  var themeKey = 'dusk', weatherKey = 'clear', themeFade = null;
+  var themeKey = 'dusk', weatherKey = 'clear', biomeKey = 'forest', themeFade = null;
   var weatherData = {};
 
   // ===== 时段（昼夜）× 天气：两个独立维度 =====
@@ -177,6 +178,9 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     ['night', 'clear'],
     ['day', 'snow']
   ];
+  // 地貌是第三条独立轴：每 biomeSpan 米换一种
+  var BIOMES = ['forest', 'desert', 'grass', 'mountain'];
+  var BIOME_LABEL = { forest: '森林', desert: '沙漠', grass: '草原', mountain: '山区' };
 
   function mixHex(a, b, k) {
     var ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
@@ -187,7 +191,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
   function hexCss(n) { return '#' + ('000000' + n.toString(16)).slice(-6); }
 
   // 时段调色板 + 天气滤镜 → 一套完整 look
-  function buildLook(todKey, wKey) {
+  function buildLook(todKey, wKey, bKey) {
     var b = TODS[todKey] || TODS.dusk;
     var L = {
       stars: todKey === 'night' ? 1 : (todKey === 'dawn' ? 0.25 : 0),
@@ -198,6 +202,26 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       road: b.road, rail: b.rail, pole: b.pole, exposure: b.exposure, beamI: b.beamI
     };
     L.wet = (wKey === 'rain') ? 1 : 0;
+    // 地貌颜色（在天气滤镜之前调，这样下雪时雪地还是白的）
+    if (bKey === 'desert') {
+      L.ground = mixHex(L.ground, 0xd8b87a, 0.85);
+      L.shoulder = mixHex(L.shoulder, 0xcbb07a, 0.8);
+      L.hill = mixHex(L.hill, 0xb9945e, 0.75);
+      L.leaf = mixHex(L.leaf, 0x7a9a52, 0.8);
+      L.trunk = mixHex(L.trunk, 0x9c7a4a, 0.7);
+      L.fog = mixHex(L.fog, 0xdcc79c, 0.35);
+    } else if (bKey === 'grass') {
+      L.ground = mixHex(L.ground, 0x6f9a4a, 0.8);
+      L.shoulder = mixHex(L.shoulder, 0x8f8a62, 0.6);
+      L.hill = mixHex(L.hill, 0x6f8f72, 0.6);
+      L.leaf = mixHex(L.leaf, 0x4f7a38, 0.8);
+    } else if (bKey === 'mountain') {
+      L.ground = mixHex(L.ground, 0x6f757a, 0.75);
+      L.shoulder = mixHex(L.shoulder, 0x8a8f92, 0.7);
+      L.hill = mixHex(L.hill, 0x78808a, 0.8);
+      L.leaf = mixHex(L.leaf, 0x2b4633, 0.85);
+      L.trunk = mixHex(L.trunk, 0x3d332a, 0.7);
+    }
     if (wKey === 'rain') {
       // 阴雨：天灰、光弱、地面发暗
       L.sky = L.sky.map(function (c) { return mixHex(c, 0x4d5560, 0.55); });
@@ -242,17 +266,6 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     g.fillStyle = sun;
     g.fillRect(560, 140, 300, 260);
 
-    // 星星（夜晚才亮；参考 nightdrive 的 star field 做法，随机点 + 低透明度）
-    if (t.stars > 0) {
-      for (var si = 0; si < 150; si++) {
-        var sx = Math.random() * 1024, sy = Math.random() * 250;
-        var sa = (0.25 + Math.random() * 0.7) * t.stars;
-        g.fillStyle = 'rgba(255,255,255,' + sa.toFixed(2) + ')';
-        var ss = 1 + Math.random() * 1.6;
-        g.fillRect(sx, sy, ss, ss);
-      }
-    }
-
     // 云带
     for (var i = 0; i < 26; i++) {
       var y = 60 + Math.random() * 170;
@@ -283,7 +296,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     document.getElementById('app').appendChild(renderer.domElement);
 
     scene = new THREE.Scene();
-    var envTex = makeEnvTexture(buildLook('dusk', 'clear'));
+    var envTex = makeEnvTexture(buildLook('dusk', 'clear', 'forest'));
     scene.background = envTex;
     pmremGen = new THREE.PMREMGenerator(renderer);
     pmremGen.compileEquirectangularShader();
@@ -500,6 +513,12 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
 
   function writeTreeInstances() {
     for (var i = 0; i < treePos.length; i++) {
+      if (treeEvery > 1 && i % treeEvery !== 0) {
+        _m4.makeScale(0, 0, 0);
+        trunkInst.setMatrixAt(i, _m4);
+        crownInst.setMatrixAt(i, _m4);
+        continue;
+      }
       _m4.makeTranslation(treePos[i].x, 1.1, treePos[i].z);
       trunkInst.setMatrixAt(i, _m4);
       _m4.makeTranslation(treePos[i].x, 3.6, treePos[i].z);
@@ -570,6 +589,37 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     }
   }
 
+  // ===== 3D 星场：参考 nightdrive / astrophotographer 的写法（THREE.Points 半球）=====
+  var starField = null;
+  function buildStars() {
+    if (starField) return;
+    var N = 420;
+    var geo = new THREE.BufferGeometry();
+    var pos = new Float32Array(N * 3);
+    var col = new Float32Array(N * 3);
+    for (var i = 0; i < N; i++) {
+      var u = Math.random() * Math.PI * 2;
+      var yb = 0.05 + Math.pow(Math.random(), 0.7) * 0.9;
+      var hr = Math.sqrt(Math.max(0, 1 - yb * yb));
+      var R = 380;
+      pos[i * 3] = Math.cos(u) * hr * R;
+      pos[i * 3 + 1] = yb * R;
+      pos[i * 3 + 2] = Math.sin(u) * hr * R;
+      var br = 0.45 + Math.random() * 0.55;
+      col[i * 3] = br; col[i * 3 + 1] = br; col[i * 3 + 2] = br * (0.92 + Math.random() * 0.12);
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    var mat = new THREE.PointsMaterial({
+      size: 2.1, sizeAttenuation: false, vertexColors: true,
+      transparent: true, opacity: 0, depthWrite: false, fog: false
+    });
+    starField = new THREE.Points(geo, mat);
+    starField.frustumCulled = false;
+    starField.renderOrder = -1;
+    scene.add(starField);
+  }
+
   function buildHeadlights() {
     if (headGroup) return;
     headGroup = new THREE.Group();
@@ -617,7 +667,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       road: new THREE.Color(t.road), shoulder: new THREE.Color(t.shoulder), ground: new THREE.Color(t.ground),
       hill: new THREE.Color(t.hill), rail: new THREE.Color(t.rail), pole: new THREE.Color(t.pole),
       trunk: new THREE.Color(t.trunk), leaf: new THREE.Color(t.leaf),
-      beam: t.beamI, wet: t.wet || 0
+      beam: t.beamI, wet: t.wet || 0, stars: t.stars || 0
     };
   }
 
@@ -637,20 +687,24 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     matLeaf.color.copy(v.leaf);
     if (matHillFar && v.hill) matHillFar.color.copy(v.hill).lerp(v.fog, 0.5);
     if (matRoad) { matRoad.roughness = 0.88 - 0.33 * v.wet; matRoad.metalness = 0.02 + 0.22 * v.wet; }
+    if (starField) starField.material.opacity = v.stars * 0.95;
     if (headBeam) headBeam.intensity = v.beam;
   }
 
   function updateEnvInfo() {
     if (!dom.envInfo) return;
-    dom.envInfo.textContent = TOD_LABEL[themeKey] + ' · ' + WEATHER_LABEL[weatherKey];
+    dom.envInfo.textContent = BIOME_LABEL[biomeKey] + ' · ' + TOD_LABEL[themeKey] + ' · ' + WEATHER_LABEL[weatherKey];
   }
 
   // 切一组「时段 × 天气」：天空贴图立即换，光照/材质颜色 2.5 秒插值过去
-  function applyScene(tod, wKey, instant) {
-    var look = buildLook(tod, wKey);
+  function applyScene(tod, wKey, bKey, instant) {
+    bKey = bKey || biomeKey;
+    var look = buildLook(tod, wKey, bKey);
     var prev = curLook || look;
     themeKey = tod;
+    biomeKey = bKey;
     curLook = look;
+    applyBiomeProps(bKey);
     var tex = makeEnvTexture(look);
     if (scene.background && scene.background.dispose) scene.background.dispose();
     scene.background = tex;
@@ -662,6 +716,17 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     if (instant) { themeFade = null; applyThemeValues(to); }
     else { themeFade = { from: themeValues(prev), to: to, k: 0 }; }
     setWeather(wKey);
+  }
+
+  // 不同地貌的路边植被密度：森林/山区满树，草原 1/3，沙漠只剩石头
+  var treeEvery = 1;
+  function applyBiomeProps(bKey) {
+    var desert = bKey === 'desert';
+    if (trunkInst) trunkInst.visible = !desert;
+    if (crownInst) crownInst.visible = !desert;
+    if (grassInst) grassInst.visible = !desert;
+    treeEvery = (bKey === 'grass') ? 3 : 1;
+    writeTreeInstances();
   }
 
   function updateThemeFade(dt) {
@@ -1156,7 +1221,8 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     // 场景随赛道里程推进：时段 × 天气（SCHEDULE 一组接一组）
     var segIdx = Math.floor(state.dist / CONFIG.themeSpan) % SCHEDULE.length;
     var wantTod = SCHEDULE[segIdx][0], wantW = SCHEDULE[segIdx][1];
-    if (wantTod !== themeKey || wantW !== weatherKey) applyScene(wantTod, wantW);
+    var wantB = BIOMES[Math.floor(state.dist / CONFIG.biomeSpan) % BIOMES.length];
+    if (wantTod !== themeKey || wantW !== weatherKey || wantB !== biomeKey) applyScene(wantTod, wantW, wantB);
 
     // 车身姿态
     if (carGroup) {
@@ -1166,6 +1232,11 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     }
 
     if (headGroup) { headGroup.position.set(state.x, 0, 0); headGroup.rotation.y = Math.PI - state.heading * 0.9; }
+    // 星场跟着车走：转向时天空跟着转、横向位置带一点视差
+    if (starField) {
+      starField.rotation.y = state.heading * 1.6;
+      starField.position.x = state.x * 0.6;
+    }
 
     // 氮气尾焰
     buildFlames();
@@ -1419,7 +1490,8 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     });
 
     buildHeadlights();
-    applyScene('dusk', 'clear', true);
+    buildStars();
+    applyScene('dusk', 'clear', 'forest', true);
 
     soundOn = load('roadrace.sound', true) !== false;
     dom.btnMute.textContent = soundOn ? '声音 开' : '声音 关';
