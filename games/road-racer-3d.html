@@ -89,7 +89,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     carLen: 4.4,
     carWid: 1.85,
     camDist: 7.4, camHeight: 2.15,
-    themeSpan: 700,      // 每跑多少米换一次景色（黄昏→夜路→雪地）
+    themeSpan: 500,      // 每跑多少米换一组「时段 × 天气」场景
     traffic: 6,
     treeCount: 26,
     fogNear: 60, fogFar: 260,
@@ -127,45 +127,103 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
   var sunLight, hemiLight, pmremGen;
   var headGroup = null, headBeam = null;   // 玩家车车头灯（GLB 车模没有自带灯，单独挂）
   var matRoad, matShoulder, matGround, matHill, matRail, matPole, matTrunk, matLeaf;
-  var themeKey = 'dusk', weatherKey = 'none', themeFade = null;
+  var themeKey = 'dusk', weatherKey = 'clear', themeFade = null;
   var weatherData = {};
 
-  var THEMES = {
-    dusk: { label: '黄昏', sky: ['#1b2a4a', '#3b4f78', '#b9704a', '#f0a35c', '#7a5a4a', '#1a1614'],
+  // ===== 时段（昼夜）× 天气：两个独立维度 =====
+  // 天气只是叠加在时段调色板上的滤镜（buildLook），所以「下雨」不再只属于夜晚
+  var TODS = {
+    dawn: { sky: [0x2c3a62, 0x6b7ba6, 0xd9969a, 0xffc9a0, 0x8f7f9a, 0x221f29],
+      glowCore: 'rgba(255,226,205,1)', glowMid: 'rgba(255,175,150,.7)', glowR: 80, cloud: '255,205,190',
+      fog: 0xb08d86, sun: 0xffc9a8, sunI: 2.6, sunOff: [-30, 13, -46],
+      hemiSky: 0xb9c8e8, hemiGround: 0x4a3f44, hemiI: 0.62,
+      ground: 0x3d4a3c, shoulder: 0x6b6157, hill: 0x3c415c, leaf: 0x2f4a34, trunk: 0x40352a,
+      road: 0xffffff, rail: 0xb9c0c7, pole: 0x9aa2a9, exposure: 1.0, beamI: 1.2 },
+    day: { sky: [0x2f6fc0, 0x61a4dc, 0x9fc9e8, 0xc9e0f2, 0x8fa8bb, 0x7d8f9c],
+      glowCore: 'rgba(255,255,248,1)', glowMid: 'rgba(255,245,205,.6)', glowR: 80, cloud: '255,255,255',
+      fog: 0xa8c4dc, sun: 0xfff4e2, sunI: 3.4, sunOff: [-24, 40, -40],
+      hemiSky: 0xcfe4ff, hemiGround: 0x56604a, hemiI: 0.85,
+      ground: 0x4a6b45, shoulder: 0x7a7264, hill: 0x5a6b7e, leaf: 0x2f5a36, trunk: 0x4a3d2f,
+      road: 0xffffff, rail: 0xc3cad0, pole: 0xa3abb2, exposure: 1.05, beamI: 0.2 },
+    dusk: { sky: [0x1b2a4a, 0x3b4f78, 0xb9704a, 0xf0a35c, 0x7a5a4a, 0x1a1614],
       glowCore: 'rgba(255,240,210,1)', glowMid: 'rgba(255,200,140,.75)', glowR: 90, cloud: '255,215,190',
       fog: 0xc08457, sun: 0xffd7ad, sunI: 3.1, sunOff: [-26, 22, -46],
       hemiSky: 0xbcd2f5, hemiGround: 0x4a3b2e, hemiI: 0.65,
       ground: 0x3d4436, shoulder: 0x6b6157, hill: 0x3a4358, leaf: 0x2f4a34, trunk: 0x40352a,
-      road: 0xffffff, rail: 0xb9c0c7, pole: 0x9aa2a9, weather: 'none', exposure: 1.05, beamI: 0.6 },
-    night: { label: '夜路', sky: ['#05080f', '#0a1224', '#142244', '#1c3057', '#0c1526', '#03050a'],
+      road: 0xffffff, rail: 0xb9c0c7, pole: 0x9aa2a9, exposure: 1.05, beamI: 0.6 },
+    night: { sky: [0x05080f, 0x0a1224, 0x142244, 0x1c3057, 0x0c1526, 0x03050a],
       glowCore: 'rgba(210,225,255,1)', glowMid: 'rgba(150,180,255,.45)', glowR: 46, cloud: '120,150,200',
       fog: 0x0e1626, sun: 0x9db8ff, sunI: 0.8, sunOff: [-18, 26, -40],
       hemiSky: 0x2a3c5c, hemiGround: 0x14181c, hemiI: 0.5,
       ground: 0x1a2128, shoulder: 0x2c302f, hill: 0x171e2c, leaf: 0x16241c, trunk: 0x1e1a16,
-      road: 0x8f99a8, rail: 0x5a6570, pole: 0x5d666e, weather: 'rain', exposure: 0.88, beamI: 2.8 },
-    snow: { label: '雪地', sky: ['#8fa6bf', '#b6c8d8', '#d6e2ec', '#e8eff5', '#cfdae2', '#b9c6d0'],
-      glowCore: 'rgba(255,255,255,1)', glowMid: 'rgba(255,255,255,.55)', glowR: 70, cloud: '255,255,255',
-      fog: 0xc9d6e0, sun: 0xe6f0ff, sunI: 2.6, sunOff: [-30, 34, -50],
-      hemiSky: 0xdbe8f6, hemiGround: 0x8d99a6, hemiI: 0.95,
-      ground: 0xe8eef2, shoulder: 0xa9b3bb, hill: 0xc6d3de, leaf: 0x6f8a7c, trunk: 0x4a4038,
-      road: 0xffffff, rail: 0xc9d0d6, pole: 0x9aa2a9, weather: 'snow', exposure: 1.0, beamI: 1.4 }
+      road: 0x8f99a8, rail: 0x5a6570, pole: 0x5d666e, exposure: 0.88, beamI: 2.8 }
   };
-  var THEME_ORDER = ['dusk', 'night', 'snow'];
-  var WEATHER_ORDER = ['none', 'rain', 'snow'];
-  var WEATHER_LABEL = { none: '无', rain: '雨', snow: '雪' };
+  var TOD_LABEL = { dawn: '黎明', day: '白天', dusk: '黄昏', night: '夜晚' };
+  var WEATHER_LABEL = { clear: '晴', rain: '雨', snow: '雪' };
+  // 沿赛道推进的场景表：每段 CONFIG.themeSpan 米换一组（时段 × 天气），走完一圈循环
+  var SCHEDULE = [
+    ['dusk', 'clear'],
+    ['night', 'rain'],
+    ['dawn', 'clear'],
+    ['day', 'clear'],
+    ['day', 'rain'],
+    ['dusk', 'rain'],
+    ['night', 'clear'],
+    ['day', 'snow']
+  ];
 
-  function makeEnvTexture(theme) {
-    var t = theme || THEMES.dusk;
+  function mixHex(a, b, k) {
+    var ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
+    var br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
+    var r = Math.round(ar + (br - ar) * k), g = Math.round(ag + (bg - ag) * k), bl = Math.round(ab + (bb - ab) * k);
+    return (r << 16) | (g << 8) | bl;
+  }
+  function hexCss(n) { return '#' + ('000000' + n.toString(16)).slice(-6); }
+
+  // 时段调色板 + 天气滤镜 → 一套完整 look
+  function buildLook(todKey, wKey) {
+    var b = TODS[todKey] || TODS.dusk;
+    var L = {
+      stars: todKey === 'night' ? 1 : (todKey === 'dawn' ? 0.25 : 0),
+      sky: b.sky.slice(), glowCore: b.glowCore, glowMid: b.glowMid, glowR: b.glowR, cloud: b.cloud,
+      fog: b.fog, sun: b.sun, sunI: b.sunI, sunOff: b.sunOff,
+      hemiSky: b.hemiSky, hemiGround: b.hemiGround, hemiI: b.hemiI,
+      ground: b.ground, shoulder: b.shoulder, hill: b.hill, leaf: b.leaf, trunk: b.trunk,
+      road: b.road, rail: b.rail, pole: b.pole, exposure: b.exposure, beamI: b.beamI
+    };
+    if (wKey === 'rain') {
+      // 阴雨：天灰、光弱、地面发暗
+      L.sky = L.sky.map(function (c) { return mixHex(c, 0x4d5560, 0.55); });
+      L.fog = mixHex(L.fog, 0x59626d, 0.55);
+      L.ground = mixHex(L.ground, 0x394046, 0.35);
+      L.sunI *= 0.45; L.hemiI *= 0.85; L.exposure *= 0.96;
+      L.glowR *= 0.25; L.cloud = '200,208,216';
+    } else if (wKey === 'snow') {
+      // 下雪：地面/山/树挂白，雾发白，天色发灰
+      L.ground = mixHex(L.ground, 0xe9eff4, 0.88);
+      L.shoulder = mixHex(L.shoulder, 0xaeb8c0, 0.8);
+      L.hill = mixHex(L.hill, 0xc8d4e0, 0.85);
+      L.leaf = mixHex(L.leaf, 0x8aa39a, 0.7);
+      L.fog = mixHex(L.fog, 0xc9d6e0, 0.7);
+      L.sky = L.sky.map(function (c) { return mixHex(c, 0xcfdbe6, 0.45); });
+      L.sunI *= 0.85; L.cloud = '255,255,255';
+    }
+    return L;
+  }
+  var curLook = null;
+
+  function makeEnvTexture(look) {
+    var t = look || buildLook('dusk', 'clear');
     var c = document.createElement('canvas');
     c.width = 1024; c.height = 512;
     var g = c.getContext('2d');
     var grad = g.createLinearGradient(0, 0, 0, 512);
-    grad.addColorStop(0.00, t.sky[0]);
-    grad.addColorStop(0.32, t.sky[1]);
-    grad.addColorStop(0.48, t.sky[2]);
-    grad.addColorStop(0.53, t.sky[3]);
-    grad.addColorStop(0.58, t.sky[4]);
-    grad.addColorStop(1.00, t.sky[5]);
+    grad.addColorStop(0.00, hexCss(t.sky[0]));
+    grad.addColorStop(0.32, hexCss(t.sky[1]));
+    grad.addColorStop(0.48, hexCss(t.sky[2]));
+    grad.addColorStop(0.53, hexCss(t.sky[3]));
+    grad.addColorStop(0.58, hexCss(t.sky[4]));
+    grad.addColorStop(1.00, hexCss(t.sky[5]));
     g.fillStyle = grad;
     g.fillRect(0, 0, 1024, 512);
 
@@ -176,6 +234,17 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     sun.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = sun;
     g.fillRect(560, 140, 300, 260);
+
+    // 星星（夜晚才亮；参考 nightdrive 的 star field 做法，随机点 + 低透明度）
+    if (t.stars > 0) {
+      for (var si = 0; si < 150; si++) {
+        var sx = Math.random() * 1024, sy = Math.random() * 250;
+        var sa = (0.25 + Math.random() * 0.7) * t.stars;
+        g.fillStyle = 'rgba(255,255,255,' + sa.toFixed(2) + ')';
+        var ss = 1 + Math.random() * 1.6;
+        g.fillRect(sx, sy, ss, ss);
+      }
+    }
 
     // 云带
     for (var i = 0; i < 26; i++) {
@@ -207,7 +276,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     document.getElementById('app').appendChild(renderer.domElement);
 
     scene = new THREE.Scene();
-    var envTex = makeEnvTexture(THEMES.dusk);
+    var envTex = makeEnvTexture(buildLook('dusk', 'clear'));
     scene.background = envTex;
     pmremGen = new THREE.PMREMGenerator(renderer);
     pmremGen.compileEquirectangularShader();
@@ -545,26 +614,26 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
 
   function updateEnvInfo() {
     if (!dom.envInfo) return;
-    dom.envInfo.textContent = THEMES[themeKey].label + (weatherKey === 'none' ? '' : ' · ' + WEATHER_LABEL[weatherKey]);
+    dom.envInfo.textContent = TOD_LABEL[themeKey] + ' · ' + WEATHER_LABEL[weatherKey];
   }
 
-  function applyTheme(key, keepWeather, instant) {
-    var t = THEMES[key];
-    if (!t) return;
-    var prev = THEMES[themeKey] || t;
-    themeKey = key;
-    var tex = makeEnvTexture(t);
+  // 切一组「时段 × 天气」：天空贴图立即换，光照/材质颜色 2.5 秒插值过去
+  function applyScene(tod, wKey, instant) {
+    var look = buildLook(tod, wKey);
+    var prev = curLook || look;
+    themeKey = tod;
+    curLook = look;
+    var tex = makeEnvTexture(look);
     if (scene.background && scene.background.dispose) scene.background.dispose();
     scene.background = tex;
     if (pmremGen) {
       if (scene.environment && scene.environment.dispose) scene.environment.dispose();
       scene.environment = pmremGen.fromEquirectangular(tex).texture;
     }
-    var to = themeValues(t);
+    var to = themeValues(look);
     if (instant) { themeFade = null; applyThemeValues(to); }
     else { themeFade = { from: themeValues(prev), to: to, k: 0 }; }
-    if (!keepWeather) setWeather(t.weather);
-    updateEnvInfo();
+    setWeather(wKey);
   }
 
   function updateThemeFade(dt) {
@@ -1020,9 +1089,10 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     // 里程
     state.dist += state.v * dt;
 
-    // 景色随赛道里程自动推进：黄昏 → 夜路(雨) → 雪地(雪) → 黄昏 …
-    var segIdx = Math.floor(state.dist / CONFIG.themeSpan) % THEME_ORDER.length;
-    if (THEME_ORDER[segIdx] !== themeKey) applyTheme(THEME_ORDER[segIdx], false);
+    // 场景随赛道里程推进：时段 × 天气（SCHEDULE 一组接一组）
+    var segIdx = Math.floor(state.dist / CONFIG.themeSpan) % SCHEDULE.length;
+    var wantTod = SCHEDULE[segIdx][0], wantW = SCHEDULE[segIdx][1];
+    if (wantTod !== themeKey || wantW !== weatherKey) applyScene(wantTod, wantW);
 
     // 车身姿态
     if (carGroup) {
@@ -1109,7 +1179,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     camera.updateProjectionMatrix();
 
     // 太阳跟随车前进方向，保证阴影区域覆盖
-    var so = (THEMES[themeKey] || THEMES.dusk).sunOff;
+    var so = (curLook || TODS.dusk).sunOff;
     sunLight.position.set(state.x + so[0], so[1], so[2]);
     sunLight.target.position.set(state.x, 0, 0);
     sunLight.target.updateMatrixWorld();
@@ -1218,8 +1288,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     });
 
     buildHeadlights();
-    applyTheme('dusk', true, true);
-    setWeather('none');
+    applyScene('dusk', 'clear', true);
 
     soundOn = load('roadrace.sound', true) !== false;
     dom.btnMute.textContent = soundOn ? '声音 开' : '声音 关';
