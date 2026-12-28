@@ -117,6 +117,8 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
   var roadTex, carGroup, wheels = [], trafficCars = [], trees = [], poles = [];
   var isMobileDevice = false;
   var hillInst, poleInst, trunkInst, crownInst;
+  var hillFarInst, rockInst, grassInst, matHillFar;
+  var rockPos = [], grassPos = [];
   var trafficInst = [];   // 交通车：按材质拆的 InstancedMesh 列表
   var flames = null;      // 氮气尾焰（玩家车）
   var flameLight = null;  // 尾焰照亮车身的点光
@@ -191,6 +193,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       ground: b.ground, shoulder: b.shoulder, hill: b.hill, leaf: b.leaf, trunk: b.trunk,
       road: b.road, rail: b.rail, pole: b.pole, exposure: b.exposure, beamI: b.beamI
     };
+    L.wet = (wKey === 'rain') ? 1 : 0;
     if (wKey === 'rain') {
       // 阴雨：天灰、光弱、地面发暗
       L.sky = L.sky.map(function (c) { return mixHex(c, 0x4d5560, 0.55); });
@@ -472,6 +475,25 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     }
     poleInst.instanceMatrix.needsUpdate = true;
   }
+  function writeRockGrass() {
+    for (var i = 0; i < rockPos.length; i++) {
+      var r = rockPos[i];
+      _m4.compose(
+        new THREE.Vector3(r.x, r.sc * 0.45, r.z),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, r.ry, 0)),
+        new THREE.Vector3(r.sc, r.sc * 0.8, r.sc)
+      );
+      rockInst.setMatrixAt(i, _m4);
+    }
+    rockInst.instanceMatrix.needsUpdate = true;
+    for (var j = 0; j < grassPos.length; j++) {
+      var gp = grassPos[j];
+      _m4.compose(new THREE.Vector3(gp.x, gp.sc * 0.3, gp.z), new THREE.Quaternion(), new THREE.Vector3(gp.sc, gp.sc, gp.sc));
+      grassInst.setMatrixAt(j, _m4);
+    }
+    grassInst.instanceMatrix.needsUpdate = true;
+  }
+
   function writeTreeInstances() {
     for (var i = 0; i < treePos.length; i++) {
       _m4.makeTranslation(treePos[i].x, 1.1, treePos[i].z);
@@ -591,7 +613,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       road: new THREE.Color(t.road), shoulder: new THREE.Color(t.shoulder), ground: new THREE.Color(t.ground),
       hill: new THREE.Color(t.hill), rail: new THREE.Color(t.rail), pole: new THREE.Color(t.pole),
       trunk: new THREE.Color(t.trunk), leaf: new THREE.Color(t.leaf),
-      beam: t.beamI
+      beam: t.beamI, wet: t.wet || 0
     };
   }
 
@@ -609,6 +631,8 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     matPole.color.copy(v.pole);
     matTrunk.color.copy(v.trunk);
     matLeaf.color.copy(v.leaf);
+    if (matHillFar && v.hill) matHillFar.color.copy(v.hill).lerp(v.fog, 0.5);
+    if (matRoad) { matRoad.roughness = 0.88 - 0.33 * v.wet; matRoad.metalness = 0.02 + 0.22 * v.wet; }
     if (headBeam) headBeam.intensity = v.beam;
   }
 
@@ -752,6 +776,22 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     hillInst.instanceMatrix.needsUpdate = true;
     scene.add(hillInst);
 
+    // 远山第二层（更远更大，颜色被雾吃掉一半 → 远近层次）
+    var hillFarMat = matHillFar = new THREE.MeshStandardMaterial({ color: 0x4a5670, roughness: 1, fog: true });
+    hillFarInst = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 5), hillFarMat, 14);
+    hillFarInst.frustumCulled = false;
+    for (var hf = 0; hf < 14; hf++) {
+      var fy = 40 + Math.random() * 55, fr = 70 + Math.random() * 80;
+      _m4.compose(
+        new THREE.Vector3((Math.random() - 0.5) * 900, 0, -520 - Math.random() * 220),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.random() * Math.PI, 0)),
+        new THREE.Vector3(fr, fy, fr)
+      );
+      hillFarInst.setMatrixAt(hf, _m4);
+    }
+    hillFarInst.instanceMatrix.needsUpdate = true;
+    scene.add(hillFarInst);
+
     // 护栏
     var railMat = matRail = new THREE.MeshStandardMaterial({ color: 0xb9c0c7, metalness: 0.85, roughness: 0.35 });
     [-1, 1].forEach(function (s) {
@@ -785,6 +825,23 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     }
     writeTreeInstances();
     scene.add(trunkInst); scene.add(crownInst);
+
+    // 路边石头 / 草丛（low-poly 场景常见的路边点缀；各 1 次 draw call，共用 matHill / matLeaf 随主题变色）
+    rockInst = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), matHill, 22);
+    rockInst.frustumCulled = false;
+    rockInst.castShadow = true;
+    for (var r = 0; r < 22; r++) {
+      var rs = r % 2 ? 1 : -1;
+      rockPos.push({ x: rs * (CONFIG.roadW / 2 + 2.4 + Math.random() * 10), z: -8 - r * 9 - Math.random() * 4, sc: 0.35 + Math.random() * 0.55, ry: Math.random() * 6.28 });
+    }
+    grassInst = new THREE.InstancedMesh(new THREE.ConeGeometry(0.24, 0.6, 4), matLeaf, 70);
+    grassInst.frustumCulled = false;
+    for (var g = 0; g < 70; g++) {
+      var gs = g % 2 ? 1 : -1;
+      grassPos.push({ x: gs * (CONFIG.roadW / 2 + 1.7 + Math.random() * 13), z: -4 - g * 2.7 - Math.random() * 2, sc: 0.6 + Math.random() * 0.9 });
+    }
+    writeRockGrass();
+    scene.add(rockInst); scene.add(grassInst);
 
     // 玩家车
     loadPlayerCar();
@@ -1137,6 +1194,15 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       if (treePos[t].z > 24) treePos[t].z -= CONFIG.treeCount * 22;
     }
     writeTreeInstances();
+    for (var r = 0; r < rockPos.length; r++) {
+      rockPos[r].z += state.v * dt;
+      if (rockPos[r].z > 20) rockPos[r].z -= 200;
+    }
+    for (var g2 = 0; g2 < grassPos.length; g2++) {
+      grassPos[g2].z += state.v * dt;
+      if (grassPos[g2].z > 20) grassPos[g2].z -= 190;
+    }
+    writeRockGrass();
 
     // 交通车
     for (var i = 0; i < trafficCars.length; i++) {
