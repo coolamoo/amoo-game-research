@@ -33,9 +33,7 @@
   .pad button:active{background:rgba(60,72,86,.92)}
   .pad button.gas{border-color:rgba(80,220,140,.55)}
   .pad button.brake{border-color:rgba(230,80,80,.55)}
-  .envbar{position:fixed;top:62px;right:10px;display:flex;gap:6px;z-index:6}
-  .envbar button{background:rgba(12,16,22,.6);border:1px solid rgba(255,255,255,.16);color:#dce6f0;border-radius:8px;padding:6px 9px;font-size:11px;font-weight:700}
-  .envbar button.on{border-color:rgba(120,200,255,.7);color:#bfe6ff}
+  .envinfo{position:fixed;top:62px;right:10px;z-index:6;background:rgba(12,16,22,.55);border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:5px 10px;font-size:11px;font-weight:700;color:#dce6f0;letter-spacing:1px;pointer-events:none}
 </style>
 </head>
 <body>
@@ -48,11 +46,7 @@
 </div>
 
 <div class="nitro" id="nitroBar"><i></i></div>
-<div class="envbar">
-  <button id="btnTheme">景色 黄昏</button>
-  <button id="btnWeather">天气 无</button>
-  <button id="btnCycle">昼夜 关</button>
-</div>
+<div class="envinfo" id="envInfo">黄昏</div>
 
 <div class="pad">
   <button id="padL">◀</button>
@@ -92,6 +86,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     carLen: 4.4,
     carWid: 1.85,
     camDist: 7.4, camHeight: 2.15,
+    themeSpan: 700,      // 每跑多少米换一次景色（黄昏→夜路→雪地）
     traffic: 6,
     treeCount: 26,
     fogNear: 60, fogFar: 260,
@@ -128,7 +123,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
   var dprMax = 1.5, dprCur = 1.5, fpsEma = 60, lastFrameT = 0, lastDprChange = 0;
   var sunLight, hemiLight, pmremGen;
   var matRoad, matShoulder, matGround, matHill, matRail, matPole, matTrunk, matLeaf;
-  var themeKey = 'dusk', weatherKey = 'none', dayCycle = false, dayCycleT = 0;
+  var themeKey = 'dusk', weatherKey = 'none', themeFade = null;
   var weatherData = {};
 
   var THEMES = {
@@ -143,7 +138,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       fog: 0x0e1626, sun: 0x9db8ff, sunI: 0.8, sunOff: [-18, 26, -40],
       hemiSky: 0x2a3c5c, hemiGround: 0x14181c, hemiI: 0.5,
       ground: 0x1a2128, shoulder: 0x2c302f, hill: 0x171e2c, leaf: 0x16241c, trunk: 0x1e1a16,
-      road: 0x8f99a8, rail: 0x5a6570, pole: 0x5d666e, weather: 'none', exposure: 0.88 },
+      road: 0x8f99a8, rail: 0x5a6570, pole: 0x5d666e, weather: 'rain', exposure: 0.88 },
     snow: { label: '雪地', sky: ['#8fa6bf', '#b6c8d8', '#d6e2ec', '#e8eff5', '#cfdae2', '#b9c6d0'],
       glowCore: 'rgba(255,255,255,1)', glowMid: 'rgba(255,255,255,.55)', glowR: 70, cloud: '255,255,255',
       fog: 0xc9d6e0, sun: 0xe6f0ff, sunI: 2.6, sunOff: [-30, 34, -50],
@@ -495,10 +490,43 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     scene.add(flames);
   }
 
-  // ===== 景色主题 / 天气 =====
-  function applyTheme(key, keepWeather) {
+  // ===== 景色主题 / 天气（随赛道里程自动切换）=====
+  function themeValues(t) {
+    return {
+      fog: new THREE.Color(t.fog), sun: new THREE.Color(t.sun), sunI: t.sunI,
+      hemiSky: new THREE.Color(t.hemiSky), hemiGround: new THREE.Color(t.hemiGround), hemiI: t.hemiI,
+      exposure: t.exposure,
+      road: new THREE.Color(t.road), shoulder: new THREE.Color(t.shoulder), ground: new THREE.Color(t.ground),
+      hill: new THREE.Color(t.hill), rail: new THREE.Color(t.rail), pole: new THREE.Color(t.pole),
+      trunk: new THREE.Color(t.trunk), leaf: new THREE.Color(t.leaf)
+    };
+  }
+
+  function applyThemeValues(v) {
+    if (!matRoad || !scene.fog) return;
+    scene.fog.color.copy(v.fog);
+    sunLight.color.copy(v.sun); sunLight.intensity = v.sunI;
+    if (hemiLight) { hemiLight.color.copy(v.hemiSky); hemiLight.groundColor.copy(v.hemiGround); hemiLight.intensity = v.hemiI; }
+    renderer.toneMappingExposure = v.exposure;
+    matRoad.color.copy(v.road);
+    matShoulder.color.copy(v.shoulder);
+    matGround.color.copy(v.ground);
+    matHill.color.copy(v.hill);
+    matRail.color.copy(v.rail);
+    matPole.color.copy(v.pole);
+    matTrunk.color.copy(v.trunk);
+    matLeaf.color.copy(v.leaf);
+  }
+
+  function updateEnvInfo() {
+    if (!dom.envInfo) return;
+    dom.envInfo.textContent = THEMES[themeKey].label + (weatherKey === 'none' ? '' : ' · ' + WEATHER_LABEL[weatherKey]);
+  }
+
+  function applyTheme(key, keepWeather, instant) {
     var t = THEMES[key];
     if (!t) return;
+    var prev = THEMES[themeKey] || t;
     themeKey = key;
     var tex = makeEnvTexture(t);
     if (scene.background && scene.background.dispose) scene.background.dispose();
@@ -507,21 +535,24 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       if (scene.environment && scene.environment.dispose) scene.environment.dispose();
       scene.environment = pmremGen.fromEquirectangular(tex).texture;
     }
-    if (scene.fog) scene.fog.color.setHex(t.fog);
-    sunLight.color.setHex(t.sun);
-    sunLight.intensity = t.sunI;
-    if (hemiLight) { hemiLight.color.setHex(t.hemiSky); hemiLight.groundColor.setHex(t.hemiGround); hemiLight.intensity = t.hemiI; }
-    if (matRoad) matRoad.color.setHex(t.road);
-    if (matShoulder) matShoulder.color.setHex(t.shoulder);
-    if (matGround) matGround.color.setHex(t.ground);
-    if (matHill) matHill.color.setHex(t.hill);
-    if (matRail) matRail.color.setHex(t.rail);
-    if (matPole) matPole.color.setHex(t.pole);
-    if (matTrunk) matTrunk.color.setHex(t.trunk);
-    if (matLeaf) matLeaf.color.setHex(t.leaf);
-    renderer.toneMappingExposure = t.exposure;
+    var to = themeValues(t);
+    if (instant) { themeFade = null; applyThemeValues(to); }
+    else { themeFade = { from: themeValues(prev), to: to, k: 0 }; }
     if (!keepWeather) setWeather(t.weather);
-    if (dom.btnTheme) dom.btnTheme.textContent = '景色 ' + t.label;
+    updateEnvInfo();
+  }
+
+  function updateThemeFade(dt) {
+    if (!themeFade) return;
+    themeFade.k = Math.min(1, themeFade.k + dt / 2.5);   // 2.5 秒过渡
+    var a = themeFade.from, b = themeFade.to, k = themeFade.k;
+    var v = {};
+    for (var key in a) {
+      if (typeof a[key] === 'number') v[key] = a[key] + (b[key] - a[key]) * k;
+      else v[key] = a[key].clone().lerp(b[key], k);
+    }
+    applyThemeValues(v);
+    if (k >= 1) themeFade = null;
   }
 
   function setWeather(k) {
@@ -529,7 +560,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     if (!weatherData.rain) { makeWeather('rain'); makeWeather('snow'); }
     weatherData.rain.pts.visible = (k === 'rain');
     weatherData.snow.pts.visible = (k === 'snow');
-    if (dom.btnWeather) dom.btnWeather.textContent = '天气 ' + WEATHER_LABEL[k];
+    updateEnvInfo();
   }
 
   function makeWeather(type) {
@@ -837,6 +868,10 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     // 里程
     state.dist += state.v * dt;
 
+    // 景色随赛道里程自动推进：黄昏 → 夜路(雨) → 雪地(雪) → 黄昏 …
+    var segIdx = Math.floor(state.dist / CONFIG.themeSpan) % THEME_ORDER.length;
+    if (THEME_ORDER[segIdx] !== themeKey) applyTheme(THEME_ORDER[segIdx], false);
+
     // 车身姿态
     if (carGroup) {
       carGroup.position.x = state.x;
@@ -947,13 +982,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     var dt = Math.min(clock.getDelta(), 0.05);
     if (state.running) update(dt);
     updateWeather(dt);
-    if (dayCycle) {
-      dayCycleT += dt;
-      if (dayCycleT > 18) {
-        dayCycleT = 0;
-        applyTheme(themeKey === 'dusk' ? 'night' : 'dusk', true);
-      }
-    }
+    updateThemeFade(dt);
     render(dt);
     adaptResolution(performance.now());
     requestAnimationFrame(loop);
@@ -973,10 +1002,6 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     });
     window.addEventListener('keydown', function (e) {
       if (e.key === 'Shift' || e.key === 'n' || e.key === 'N') startNitro();
-      if (e.key === 't' || e.key === 'T') {
-        var i = (THEME_ORDER.indexOf(themeKey) + 1) % THEME_ORDER.length;
-        applyTheme(THEME_ORDER[i]);
-      }
     });
     window.addEventListener('keyup', function (e) {
       var k = e.key;
@@ -1018,9 +1043,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     dom.padBrake = document.getElementById('padBrake');
     dom.padNitro = document.getElementById('padNitro');
     dom.nitroBar = document.getElementById('nitroBar');
-    dom.btnTheme = document.getElementById('btnTheme');
-    dom.btnWeather = document.getElementById('btnWeather');
-    dom.btnCycle = document.getElementById('btnCycle');
+    dom.envInfo = document.getElementById('envInfo');
 
 
     initThree();
@@ -1035,23 +1058,8 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    applyTheme('dusk', true);
+    applyTheme('dusk', true, true);
     setWeather('none');
-    dom.btnTheme.addEventListener('click', function () {
-      var i = (THEME_ORDER.indexOf(themeKey) + 1) % THEME_ORDER.length;
-      dayCycle = false; dom.btnCycle.classList.remove('on'); dom.btnCycle.textContent = '昼夜 关';
-      applyTheme(THEME_ORDER[i]);
-    });
-    dom.btnWeather.addEventListener('click', function () {
-      var i = (WEATHER_ORDER.indexOf(weatherKey) + 1) % WEATHER_ORDER.length;
-      setWeather(WEATHER_ORDER[i]);
-    });
-    dom.btnCycle.addEventListener('click', function () {
-      dayCycle = !dayCycle; dayCycleT = 0;
-      dom.btnCycle.classList.toggle('on', dayCycle);
-      dom.btnCycle.textContent = '昼夜 ' + (dayCycle ? '开' : '关');
-      if (dayCycle) applyTheme(themeKey === 'night' ? 'night' : 'dusk', true);
-    });
 
     bindKeyboard();
     bindTouch();

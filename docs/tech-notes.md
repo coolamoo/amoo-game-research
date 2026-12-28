@@ -151,10 +151,18 @@ fogNear: 60, fogFar: 260
 - 太阳位置原来写死 `state.x - 26, 22, -46`，改成 `state.x + theme.sunOff[0], ...`。
 - 换主题不改几何，所以 draw call 不涨。
 
-**昼夜循环**：按钮「昼夜 开/关」，开时每 18 秒在 dusk ↔ night 之间自动切（applyTheme(…, true) 保留当前天气）。
+**自动切换（用户纠正后的最终版）**：第一版做成手动三个按钮，用户说「天气昼夜都是根据赛道变化，不是自己点击选择」→
+删掉按钮，改为**按里程自动换**：`CONFIG.themeSpan = 700` 米，`update()` 里
+`Math.floor(state.dist / CONFIG.themeSpan) % THEME_ORDER.length` 得到主题，变了就 `applyTheme`；
+`THEME_ORDER = ['dusk','night','snow']`（黄昏→夜路→雪地循环），天气跟主题绑定（黄昏=无、夜路=雨、雪地=雪）。
+右上角只留一个只读标签 `#envInfo`（「夜路 · 雨」）。
+
+**过渡**：切主题不是硬切——`themeFade = {from, to, k}`，`themeValues()` 把 14 个颜色/数值打成一个对象，
+`applyThemeValues()` 统一写回，`updateThemeFade(dt)` 按 2.5 秒线性插值（数值 lerp、THREE.Color.lerp）。
+天空贴图在切换瞬间重建（CanvasTexture → PMREM），雾/光/材质色走插值。
+
 **天气**：`THREE.Points` 单点云 900（雨）/700（雪）；雨斜着快落、雪慢落带 sin 横漂；
 掉到 y<0.5 就回收重置位置。**只有可见时才计 draw call（+1）**。
-按钮：`#btnTheme`（景色 黄昏/夜路/雪地，键盘 T 也切）、`#btnWeather`（无/雨/雪）、`#btnCycle`，在右上 HUD 下方。
 
-验证（headless swiftshader 390×844）：三主题截图平均亮度 155 / 45 / 174（黄昏/夜路/雪地），
-雪地默认带雪，天气按钮 无→雨→雪 循环正常，console 无报错。
+验证（headless swiftshader 390×844，按住油门直跑）：0 m 黄昏 → **705 m 夜路·雨** → **1412 m 雪地·雪**，console 无报错；
+三主题截图平均亮度 156 / 106 / 142（夜路那张拍在过渡中，所以没到最暗）。
