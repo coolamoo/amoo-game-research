@@ -249,3 +249,31 @@ console 无报错；截图亮度随之变化（夜雨 142 过渡中、白天 169
 
 成本：+3 次 draw call。实测 `/tmp/perf4.py`：**24.4 → 29.7 calls/帧**（含车头灯 2 个灯罩面片），instances 232.6/帧，仍远低于 100。
 无头按住油门 12s：黄昏·晴，dist 28，console 无报错。
+
+## 十四、氮气手感：更强加速 + 背推感 + 速度线 + 多指修复（2026-12-29，road-racer-3d）
+
+用户反馈：「液氮喷射好像没怎么加速，背推感没有，画面也没速度线，长按油门和液氮好像不能同时进行」。
+
+**1）多指同时按（根因）**
+`hold()` 原来在 `pointerup / pointerleave / pointercancel` 都调用 `off()`。多指操作时第二根手指按下会让前一根手指的按钮收到事件（或 pointerleave），
+把 `actions.gas` 清成 false → 只剩氮气、没油门 → 失去加速。改成 **按 pointerId 记账**：
+`ids[pointerId]=1` 才按下，`pointerup/cancel/lostpointercapture` 对得上 id 才删，没有活跃 id 才 off；
+不再用 pointerleave，并 `setPointerCapture` + 拦 contextmenu。
+CDP 触摸实测：按住油门 16s（124 km/h）→ 第二指按氮气 → 能量 58%→31%、速度继续 124→147→209，气（gas）没被清掉。
+
+**2）加速更猛**
+`nitroT 2.0 → 2.2`；`vTop = vMax*1.42`（78→110.8 m/s ≈ 399 km/h）；有油门时加速度 ×2.1；
+**氮气时不踩油门也推**（`else if (boosting) v += accel*0.9*dt`）；
+`startNitro()` 一按立即 `v = min(vTop, v + 4.5)` 给一档「起爆」速度。
+
+**3）背推感（相机）**
+新增全局 `boostAmt`（0..1，`loop()` 里按 nitroT 指数平滑）。`render()`：
+相机 z = camDist + boostAmt*1.15（往后坐）；y/lookX 加随机抖动；lookZ 再往前推 -7；FOV 额外 +11°。
+于是氮气一按、视野变宽 + 相机后撤 + 轻微抖 = 推背感。
+
+**4）速度线**
+新增全屏 `<canvas id="fx">`（fixed、pointer-events:none、z-index 4），26 条从画面中心向外放射的短白线，
+每条有角度 + 相位，相位随 dt 前进、越界随机换角度；透明度/长度跟 `boostAmt`；`amt<=0.02` 时清空一次。
+无头实测：氮气中 fx 非透明像素 1452→1912，平时 0。
+
+---

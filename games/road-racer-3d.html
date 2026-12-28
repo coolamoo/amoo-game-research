@@ -10,6 +10,7 @@
   input{-webkit-user-select:text;user-select:text}
   html,body{height:100%;margin:0;background:#0b0f14;color:#eef4f9;font-family:-apple-system,Roboto,"PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden;overscroll-behavior:none}
   #app{position:fixed;inset:0}
+  #fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:4}
   canvas{display:block;touch-action:none}
   .hud{position:fixed;top:0;left:0;right:0;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px;pointer-events:none;font-variant-numeric:tabular-nums}
   .hudline{flex-basis:100%;display:flex;justify-content:flex-end;gap:6px}
@@ -41,6 +42,7 @@
 </head>
 <body>
 <div id="app"></div>
+<canvas id="fx"></canvas>
 
 <div class="hud">
   <div class="card"><div class="k">SPEED</div><div class="v"><span id="kmh">0</span><span style="font-size:11px;color:#93a3b3"> km/h</span></div></div>
@@ -127,6 +129,8 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
   // 自适应分辨率（思路同开源项目 threejs-adaptive-resolution，内联实现，不加依赖）
   var dprMax = 1.5, dprCur = 1.5, fpsEma = 60, lastFrameT = 0, lastDprChange = 0;
   var sunLight, hemiLight, pmremGen;
+  var boostAmt = 0;          // 氮气视觉强度 0..1（FOV/相机后拉/速度线共用）
+  var fxCtx = null, fxW = 0, fxH = 0, fxDirty = false, fxLines = null;
   var headGroup = null, headBeam = null;   // 玩家车车头灯（GLB 车模没有自带灯，单独挂）
   var matRoad, matShoulder, matGround, matHill, matRail, matPole, matTrunk, matLeaf;
   var themeKey = 'dusk', weatherKey = 'clear', themeFade = null;
@@ -1108,8 +1112,10 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
 
   function startNitro() {
     if (!state.running || state.nitro < 0.3) return;
-    state.nitroT = 2.0;
+    state.nitroT = 2.2;
     state.nitro = Math.max(0, state.nitro - 0.3);
+    // 起爆：立刻给一档速度，不依赖油门是否按着（背推感的来源）
+    state.v = Math.min(CONFIG.vMax * 1.42, state.v + 4.5);
   }
 
   function update(dt) {
@@ -1119,10 +1125,11 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     if (state.nitroT > 0) state.nitroT = Math.max(0, state.nitroT - dt);
     state.nitro = Math.min(1, state.nitro + dt * 0.16);
     var boosting = state.nitroT > 0;
-    var vTop = boosting ? CONFIG.vMax * 1.35 : CONFIG.vMax;
+    var vTop = boosting ? CONFIG.vMax * 1.42 : CONFIG.vMax;
 
-    // 油门 / 刹车
-    if (actions.gas) state.v += CONFIG.accel * dt * (state.v < 20 ? 1.15 : 1) * (boosting ? 1.6 : 1);
+    // 油门 / 刹车（氮气时加速度 ×2.1，且没踩油门也在推）
+    if (actions.gas) state.v += CONFIG.accel * dt * (state.v < 20 ? 1.15 : 1) * (boosting ? 2.1 : 1);
+    else if (boosting) state.v += CONFIG.accel * dt * 0.9;
     else state.v -= CONFIG.engineBrake * dt;
     if (actions.brake) state.v -= CONFIG.brake * dt;
     state.v = clamp(state.v, 0, vTop);
@@ -1232,15 +1239,16 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     // 追车相机：位置随车横向偏移，注视点更靠前
     var targetX = state.x * 0.85;
     camera.position.x += (targetX - camera.position.x) * Math.min(1, 5 * dt);
-    camera.position.y = CONFIG.camHeight + Math.sin(performance.now() * 0.0018) * 0.03 * clamp(state.v / 20, 0, 1);
-    camera.position.z = CONFIG.camDist;
+    camera.position.y = CONFIG.camHeight + Math.sin(performance.now() * 0.0018) * 0.03 * clamp(state.v / 20, 0, 1)
+      + (Math.random() - 0.5) * 0.05 * boostAmt;
+    camera.position.z = CONFIG.camDist + boostAmt * 1.15;   // 氮气时相机往后坐一点（背推感）
 
-    var lookX = state.x * 0.55;
+    var lookX = state.x * 0.55 + (Math.random() - 0.5) * 0.04 * boostAmt;
     var lookY = 0.95;
-    var lookZ = -12 - state.v * 0.16;
+    var lookZ = -12 - state.v * 0.16 - boostAmt * 7;
     camera.lookAt(lookX, lookY, lookZ);
 
-    var targetFov = 56 + clamp(state.v / CONFIG.vMax, 0, 1) * 12;
+    var targetFov = 56 + clamp(state.v / CONFIG.vMax, 0, 1) * 12 + boostAmt * 11;
     camera.fov += (targetFov - camera.fov) * Math.min(1, 3 * dt);
     camera.updateProjectionMatrix();
 
@@ -1271,9 +1279,50 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     }
   }
 
+  function initFx() {
+    var c = document.getElementById('fx');
+    if (!c) return;
+    fxW = window.innerWidth; fxH = window.innerHeight;
+    c.width = fxW; c.height = fxH;
+    fxCtx = c.getContext('2d');
+  }
+
+  // 氮气速度线：从画面中心向外放射的短白线，强度跟 boostAmt
+  function drawSpeedLines(amt, dt) {
+    if (!fxCtx) return;
+    if (amt <= 0.02) {
+      if (fxDirty) { fxCtx.clearRect(0, 0, fxW, fxH); fxDirty = false; }
+      return;
+    }
+    fxCtx.clearRect(0, 0, fxW, fxH);
+    fxDirty = true;
+    if (!fxLines) {
+      fxLines = [];
+      for (var i = 0; i < 26; i++) fxLines.push({ a: Math.random() * Math.PI * 2, p: Math.random(), w: 1 + Math.random() * 2 });
+    }
+    var cx = fxW / 2, cy = fxH * 0.44;
+    var maxR = Math.sqrt(fxW * fxW + fxH * fxH) * 0.6;
+    for (var k = 0; k < fxLines.length; k++) {
+      var L = fxLines[k];
+      L.p += dt * (1.5 + amt * 1.8);
+      if (L.p > 1) { L.p -= 1; L.a = Math.random() * Math.PI * 2; }
+      var r0 = maxR * (0.30 + L.p * 0.78);
+      var r1 = r0 + maxR * 0.18 * amt;
+      var ca = Math.cos(L.a), sa = Math.sin(L.a);
+      fxCtx.strokeStyle = 'rgba(205,238,255,' + (0.42 * amt * (0.35 + L.p * 0.65)).toFixed(3) + ')';
+      fxCtx.lineWidth = L.w;
+      fxCtx.beginPath();
+      fxCtx.moveTo(cx + ca * r0, cy + sa * r0 * 0.8);
+      fxCtx.lineTo(cx + ca * r1, cy + sa * r1 * 0.8);
+      fxCtx.stroke();
+    }
+  }
+
   function loop() {
     var dt = Math.min(clock.getDelta(), 0.05);
     if (state.running) update(dt);
+    boostAmt += (((state.running && state.nitroT > 0) ? 1 : 0) - boostAmt) * Math.min(1, 8 * dt);
+    drawSpeedLines(boostAmt, dt);
     updateWeather(dt);
     updateThemeFade(dt);
     updateAudio(dt);
@@ -1306,11 +1355,25 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     });
   }
 
+  // 每个按钮按 pointerId 单独记账：多指（油门+氮气同时按）互不干扰；
+  // 不再用 pointerleave，避免另一根手指按下时把前一根手指的按键状态清掉
   function hold(el, on, off) {
-    el.addEventListener('pointerdown', function (e) { e.preventDefault(); on(); });
-    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) {
-      el.addEventListener(ev, function () { if (off) off(); });
+    var ids = {};
+    function release(e) {
+      if (!ids[e.pointerId]) return;
+      delete ids[e.pointerId];
+      if (off && !Object.keys(ids).length) off();
+    }
+    el.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      ids[e.pointerId] = 1;
+      try { el.setPointerCapture(e.pointerId); } catch (err) {}
+      on();
     });
+    el.addEventListener('pointerup', release);
+    el.addEventListener('pointercancel', release);
+    el.addEventListener('lostpointercapture', release);
+    el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   }
 
   function bindTouch() {
@@ -1347,10 +1410,12 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     dom.boardMini.innerHTML = renderBoard(-1);
     updateHud();
 
+    initFx();
     window.addEventListener('resize', function () {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
+      initFx();
     });
 
     buildHeadlights();
