@@ -21,7 +21,11 @@
   .board div.me{background:#1c2836;color:#eef4f9}
   .board div{display:flex;justify-content:space-between;font-size:13px;color:#a9b8c6;padding:3px 6px;border-radius:6px}
   input.name{background:#0e141b;border:1px solid #26313c;color:#eef4f9;border-radius:10px;padding:10px 12px;font-size:15px;width:170px;text-align:center}
-  .pad{position:fixed;left:8px;right:8px;bottom:10px;display:grid;grid-template-columns:repeat(4,1fr);gap:8px;z-index:5}
+  .pad{position:fixed;left:8px;right:8px;bottom:calc(24px + env(safe-area-inset-bottom, 0px));display:grid;grid-template-columns:repeat(5,1fr);gap:8px;z-index:5}
+  .nitro{position:fixed;left:12px;right:12px;bottom:calc(96px + env(safe-area-inset-bottom, 0px));height:8px;background:rgba(10,14,20,.7);border:1px solid rgba(120,90,255,.35);border-radius:5px;overflow:hidden;z-index:5}
+  .nitro i{display:block;height:100%;width:0;background:linear-gradient(90deg,#5b6cff,#7b5cff);transition:width .1s linear}
+  .nitro.ready i{background:linear-gradient(90deg,#ffb300,#ffe066)}
+  .pad button.nitrobtn{border-color:rgba(120,90,255,.55)}
   .pad button{background:rgba(18,24,31,.82);border:1px solid rgba(255,255,255,.14);color:#eef4f9;border-radius:12px;padding:18px 0;font-size:16px;font-weight:800}
   .pad button:active{background:rgba(60,72,86,.92)}
   .pad button.gas{border-color:rgba(80,220,140,.55)}
@@ -37,16 +41,19 @@
   <div class="card"><div class="k">DIST</div><div class="v"><span id="dist">0</span><span style="font-size:11px;color:#93a3b3"> m</span></div></div>
 </div>
 
+<div class="nitro" id="nitroBar"><i></i></div>
+
 <div class="pad">
   <button id="padL">◀</button>
   <button id="padR">▶</button>
   <button id="padGas" class="gas">油门</button>
   <button id="padBrake" class="brake">刹车</button>
+  <button id="padNitro" class="nitrobtn">氮气</button>
 </div>
 
 <div class="overlay" id="overlay">
   <div id="title" style="font-size:24px;font-weight:900;letter-spacing:3px">公路飞驰</div>
-  <div class="sub" id="tips">按住 ↑ / W 踩油门，↓ / S 刹车，← → 转向<br>手机按住下方「油门」「刹车」</div>
+  <div class="sub" id="tips">按住 ↑ / W 踩油门，↓ / S 刹车，← → 转向，Shift 氮气<br>手机按住下方「油门」「刹车」「氮气」</div>
   <button class="btn" id="startBtn">上路</button>
   <div class="board" id="boardMini"></div>
 </div>
@@ -87,6 +94,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     heading: 0,         // 车头偏角
     steer: 0,
     dist: 0,
+    nitro: 0, nitroT: 0,
     drift: 0,
     board: [],
     last: 0,
@@ -568,6 +576,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     state.running = true;
     state.v = 0; state.x = 0; state.heading = 0; state.steer = 0;
     state.dist = 0; state.drift = 0; state.last = 0;
+    state.nitro = 0; state.nitroT = 0;
     if (carGroup) { carGroup.position.set(0, 0, 0); carGroup.rotation.set(0, Math.PI, 0); }
     for (var i = 0; i < trafficCars.length; i++) {
       trafficCars[i].x = i % 2 ? 3.5 : -3.5;
@@ -635,16 +644,32 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     dom.kmh.textContent = Math.round(state.v * 3.6);
     dom.dist.textContent = Math.round(state.dist);
     dom.gear.textContent = gearOf(state.v);
+    if (dom.nitroBar) {
+      dom.nitroBar.querySelector('i').style.width = Math.round(state.nitro * 100) + '%';
+      dom.nitroBar.className = 'nitro' + (state.nitro >= 0.3 ? ' ready' : '');
+    }
+  }
+
+  function startNitro() {
+    if (!state.running || state.nitro < 0.3) return;
+    state.nitroT = 2.0;
+    state.nitro = Math.max(0, state.nitro - 0.3);
   }
 
   function update(dt) {
     if (!state.running) return;
 
+    // 氮气：慢慢回充，按下消耗 0.3 条、2 秒内加速
+    if (state.nitroT > 0) state.nitroT = Math.max(0, state.nitroT - dt);
+    state.nitro = Math.min(1, state.nitro + dt * 0.16);
+    var boosting = state.nitroT > 0;
+    var vTop = boosting ? CONFIG.vMax * 1.35 : CONFIG.vMax;
+
     // 油门 / 刹车
-    if (actions.gas) state.v += CONFIG.accel * dt * (state.v < 20 ? 1.15 : 1);
+    if (actions.gas) state.v += CONFIG.accel * dt * (state.v < 20 ? 1.15 : 1) * (boosting ? 1.6 : 1);
     else state.v -= CONFIG.engineBrake * dt;
     if (actions.brake) state.v -= CONFIG.brake * dt;
-    state.v = clamp(state.v, 0, CONFIG.vMax);
+    state.v = clamp(state.v, 0, vTop);
 
     // 转向：速度越高转角越小
     var speedFactor = 1 - clamp(state.v / CONFIG.vMax, 0, 1) * 0.62;
@@ -779,6 +804,9 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       if (k === 'ArrowDown' || k === 's' || k === 'S' || k === ' ') { actions.brake = true; e.preventDefault(); }
       if (k === 'Enter' && !state.running) reset();
     });
+    window.addEventListener('keydown', function (e) {
+      if (e.key === 'Shift' || e.key === 'n' || e.key === 'N') startNitro();
+    });
     window.addEventListener('keyup', function (e) {
       var k = e.key;
       if (k === 'ArrowLeft' || k === 'a' || k === 'A') actions.left = false;
@@ -800,6 +828,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     hold(dom.padR, function () { actions.right = true; }, function () { actions.right = false; });
     hold(dom.padGas, function () { actions.gas = true; }, function () { actions.gas = false; });
     hold(dom.padBrake, function () { actions.brake = true; }, function () { actions.brake = false; });
+    hold(dom.padNitro, startNitro, null);
   }
 
   // ===== 启动 =====
@@ -816,6 +845,8 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     dom.padR = document.getElementById('padR');
     dom.padGas = document.getElementById('padGas');
     dom.padBrake = document.getElementById('padBrake');
+    dom.padNitro = document.getElementById('padNitro');
+    dom.nitroBar = document.getElementById('nitroBar');
 
 
     initThree();

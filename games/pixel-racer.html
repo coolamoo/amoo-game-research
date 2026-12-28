@@ -7,7 +7,7 @@
 <style>
   html,body{height:100%;margin:0;background:#0b0d10;color:#e7ecef;font-family:-apple-system,Roboto,"PingFang SC","Microsoft YaHei",sans-serif;overscroll-behavior:none}
   canvas{touch-action:none;user-select:none;-webkit-user-select:none;image-rendering:pixelated;display:block;width:100%;height:auto;border-radius:12px}
-  .wrap{max-width:520px;margin:0 auto;padding:10px}
+  .wrap{max-width:520px;margin:0 auto;padding:10px 10px calc(28px + env(safe-area-inset-bottom, 0px))}
   .hud{display:flex;gap:8px;margin-bottom:8px;font-variant-numeric:tabular-nums}
   .card{background:#15191d;border:1px solid #262d33;border-radius:10px;padding:6px 10px;flex:1;text-align:center}
   .k{font-size:10px;color:#8b9499;letter-spacing:.5px}
