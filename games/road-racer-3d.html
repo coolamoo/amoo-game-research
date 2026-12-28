@@ -33,6 +33,9 @@
   .pad button:active{background:rgba(60,72,86,.92)}
   .pad button.gas{border-color:rgba(80,220,140,.55)}
   .pad button.brake{border-color:rgba(230,80,80,.55)}
+  .envbar{position:fixed;top:62px;right:10px;display:flex;gap:6px;z-index:6}
+  .envbar button{background:rgba(12,16,22,.6);border:1px solid rgba(255,255,255,.16);color:#dce6f0;border-radius:8px;padding:6px 9px;font-size:11px;font-weight:700}
+  .envbar button.on{border-color:rgba(120,200,255,.7);color:#bfe6ff}
 </style>
 </head>
 <body>
@@ -45,6 +48,11 @@
 </div>
 
 <div class="nitro" id="nitroBar"><i></i></div>
+<div class="envbar">
+  <button id="btnTheme">景色 黄昏</button>
+  <button id="btnWeather">天气 无</button>
+  <button id="btnCycle">昼夜 关</button>
+</div>
 
 <div class="pad">
   <button id="padL">◀</button>
@@ -118,28 +126,55 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
   var _m4 = new THREE.Matrix4();
   // 自适应分辨率（思路同开源项目 threejs-adaptive-resolution，内联实现，不加依赖）
   var dprMax = 1.5, dprCur = 1.5, fpsEma = 60, lastFrameT = 0, lastDprChange = 0;
-  var sunLight;
+  var sunLight, hemiLight, pmremGen;
+  var matRoad, matShoulder, matGround, matHill, matRail, matPole, matTrunk, matLeaf;
+  var themeKey = 'dusk', weatherKey = 'none', dayCycle = false, dayCycleT = 0;
+  var weatherData = {};
 
-  function makeEnvTexture() {
-    // 黄昏天空：上方深蓝紫，地平线橙金，下方暗地面
+  var THEMES = {
+    dusk: { label: '黄昏', sky: ['#1b2a4a', '#3b4f78', '#b9704a', '#f0a35c', '#7a5a4a', '#1a1614'],
+      glowCore: 'rgba(255,240,210,1)', glowMid: 'rgba(255,200,140,.75)', glowR: 90, cloud: '255,215,190',
+      fog: 0xc08457, sun: 0xffd7ad, sunI: 3.1, sunOff: [-26, 22, -46],
+      hemiSky: 0xbcd2f5, hemiGround: 0x4a3b2e, hemiI: 0.65,
+      ground: 0x3d4436, shoulder: 0x6b6157, hill: 0x3a4358, leaf: 0x2f4a34, trunk: 0x40352a,
+      road: 0xffffff, rail: 0xb9c0c7, pole: 0x9aa2a9, weather: 'none', exposure: 1.05 },
+    night: { label: '夜路', sky: ['#05080f', '#0a1224', '#142244', '#1c3057', '#0c1526', '#03050a'],
+      glowCore: 'rgba(210,225,255,1)', glowMid: 'rgba(150,180,255,.45)', glowR: 46, cloud: '120,150,200',
+      fog: 0x0e1626, sun: 0x9db8ff, sunI: 0.8, sunOff: [-18, 26, -40],
+      hemiSky: 0x2a3c5c, hemiGround: 0x14181c, hemiI: 0.5,
+      ground: 0x1a2128, shoulder: 0x2c302f, hill: 0x171e2c, leaf: 0x16241c, trunk: 0x1e1a16,
+      road: 0x8f99a8, rail: 0x5a6570, pole: 0x5d666e, weather: 'none', exposure: 0.88 },
+    snow: { label: '雪地', sky: ['#8fa6bf', '#b6c8d8', '#d6e2ec', '#e8eff5', '#cfdae2', '#b9c6d0'],
+      glowCore: 'rgba(255,255,255,1)', glowMid: 'rgba(255,255,255,.55)', glowR: 70, cloud: '255,255,255',
+      fog: 0xc9d6e0, sun: 0xe6f0ff, sunI: 2.6, sunOff: [-30, 34, -50],
+      hemiSky: 0xdbe8f6, hemiGround: 0x8d99a6, hemiI: 0.95,
+      ground: 0xe8eef2, shoulder: 0xa9b3bb, hill: 0xc6d3de, leaf: 0x6f8a7c, trunk: 0x4a4038,
+      road: 0xffffff, rail: 0xc9d0d6, pole: 0x9aa2a9, weather: 'snow', exposure: 1.0 }
+  };
+  var THEME_ORDER = ['dusk', 'night', 'snow'];
+  var WEATHER_ORDER = ['none', 'rain', 'snow'];
+  var WEATHER_LABEL = { none: '无', rain: '雨', snow: '雪' };
+
+  function makeEnvTexture(theme) {
+    var t = theme || THEMES.dusk;
     var c = document.createElement('canvas');
     c.width = 1024; c.height = 512;
     var g = c.getContext('2d');
     var grad = g.createLinearGradient(0, 0, 0, 512);
-    grad.addColorStop(0.00, '#1b2a4a');
-    grad.addColorStop(0.32, '#3b4f78');
-    grad.addColorStop(0.48, '#b9704a');
-    grad.addColorStop(0.53, '#f0a35c');
-    grad.addColorStop(0.58, '#7a5a4a');
-    grad.addColorStop(1.00, '#1a1614');
+    grad.addColorStop(0.00, t.sky[0]);
+    grad.addColorStop(0.32, t.sky[1]);
+    grad.addColorStop(0.48, t.sky[2]);
+    grad.addColorStop(0.53, t.sky[3]);
+    grad.addColorStop(0.58, t.sky[4]);
+    grad.addColorStop(1.00, t.sky[5]);
     g.fillStyle = grad;
     g.fillRect(0, 0, 1024, 512);
 
-    // 太阳
-    var sun = g.createRadialGradient(690, 268, 4, 690, 268, 90);
-    sun.addColorStop(0, 'rgba(255,240,210,1)');
-    sun.addColorStop(0.35, 'rgba(255,200,140,.75)');
-    sun.addColorStop(1, 'rgba(255,180,120,0)');
+    // 太阳 / 月亮
+    var sun = g.createRadialGradient(690, 268, 4, 690, 268, t.glowR);
+    sun.addColorStop(0, t.glowCore);
+    sun.addColorStop(0.35, t.glowMid);
+    sun.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = sun;
     g.fillRect(560, 140, 300, 260);
 
@@ -147,7 +182,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     for (var i = 0; i < 26; i++) {
       var y = 60 + Math.random() * 170;
       var w = 60 + Math.random() * 220;
-      g.fillStyle = 'rgba(255,215,190,' + (0.03 + Math.random() * 0.07) + ')';
+      g.fillStyle = 'rgba(' + t.cloud + ',' + (0.03 + Math.random() * 0.07) + ')';
       g.beginPath();
       g.ellipse(Math.random() * 1024, y, w, 5 + Math.random() * 12, 0, 0, Math.PI * 2);
       g.fill();
@@ -173,11 +208,11 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     document.getElementById('app').appendChild(renderer.domElement);
 
     scene = new THREE.Scene();
-    var envTex = makeEnvTexture();
+    var envTex = makeEnvTexture(THEMES.dusk);
     scene.background = envTex;
-    var pmrem = new THREE.PMREMGenerator(renderer);
-    pmrem.compileEquirectangularShader();
-    scene.environment = pmrem.fromEquirectangular(envTex).texture;
+    pmremGen = new THREE.PMREMGenerator(renderer);
+    pmremGen.compileEquirectangularShader();
+    scene.environment = pmremGen.fromEquirectangular(envTex).texture;
     scene.fog = new THREE.Fog(0xc08457, CONFIG.fogNear, CONFIG.fogFar);
 
     camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.3, 600);
@@ -199,7 +234,8 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     scene.add(sunLight);
     scene.add(sunLight.target);
 
-    scene.add(new THREE.HemisphereLight(0xbcd2f5, 0x4a3b2e, 0.65));
+    hemiLight = new THREE.HemisphereLight(0xbcd2f5, 0x4a3b2e, 0.65);
+    scene.add(hemiLight);
 
     clock = new THREE.Clock();
   }
@@ -459,11 +495,98 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     scene.add(flames);
   }
 
+  // ===== 景色主题 / 天气 =====
+  function applyTheme(key, keepWeather) {
+    var t = THEMES[key];
+    if (!t) return;
+    themeKey = key;
+    var tex = makeEnvTexture(t);
+    if (scene.background && scene.background.dispose) scene.background.dispose();
+    scene.background = tex;
+    if (pmremGen) {
+      if (scene.environment && scene.environment.dispose) scene.environment.dispose();
+      scene.environment = pmremGen.fromEquirectangular(tex).texture;
+    }
+    if (scene.fog) scene.fog.color.setHex(t.fog);
+    sunLight.color.setHex(t.sun);
+    sunLight.intensity = t.sunI;
+    if (hemiLight) { hemiLight.color.setHex(t.hemiSky); hemiLight.groundColor.setHex(t.hemiGround); hemiLight.intensity = t.hemiI; }
+    if (matRoad) matRoad.color.setHex(t.road);
+    if (matShoulder) matShoulder.color.setHex(t.shoulder);
+    if (matGround) matGround.color.setHex(t.ground);
+    if (matHill) matHill.color.setHex(t.hill);
+    if (matRail) matRail.color.setHex(t.rail);
+    if (matPole) matPole.color.setHex(t.pole);
+    if (matTrunk) matTrunk.color.setHex(t.trunk);
+    if (matLeaf) matLeaf.color.setHex(t.leaf);
+    renderer.toneMappingExposure = t.exposure;
+    if (!keepWeather) setWeather(t.weather);
+    if (dom.btnTheme) dom.btnTheme.textContent = '景色 ' + t.label;
+  }
+
+  function setWeather(k) {
+    weatherKey = k;
+    if (!weatherData.rain) { makeWeather('rain'); makeWeather('snow'); }
+    weatherData.rain.pts.visible = (k === 'rain');
+    weatherData.snow.pts.visible = (k === 'snow');
+    if (dom.btnWeather) dom.btnWeather.textContent = '天气 ' + WEATHER_LABEL[k];
+  }
+
+  function makeWeather(type) {
+    var N = type === 'rain' ? 900 : 700;
+    var geo = new THREE.BufferGeometry();
+    var pos = new Float32Array(N * 3);
+    var seed = new Float32Array(N);
+    for (var i = 0; i < N; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 60;
+      pos[i * 3 + 1] = Math.random() * 26;
+      pos[i * 3 + 2] = 12 - Math.random() * 110;
+      seed[i] = Math.random();
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    var mat = new THREE.PointsMaterial({
+      color: type === 'rain' ? 0xa9c8e8 : 0xffffff,
+      size: type === 'rain' ? 0.13 : 0.26,
+      transparent: true,
+      opacity: type === 'rain' ? 0.55 : 0.88,
+      depthWrite: false,
+      sizeAttenuation: true
+    });
+    var pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    pts.visible = false;
+    scene.add(pts);
+    weatherData[type] = { pts: pts, N: N, seed: seed };
+  }
+
+  function updateWeather(dt) {
+    ['rain', 'snow'].forEach(function (type) {
+      var d = weatherData[type];
+      if (!d || !d.pts.visible) return;
+      var attr = d.pts.geometry.attributes.position;
+      var arr = attr.array;
+      var now = performance.now() * 0.001;
+      for (var i = 0; i < d.N; i++) {
+        var i3 = i * 3;
+        if (type === 'rain') {
+          arr[i3 + 1] -= (20 + d.seed[i] * 16) * dt;
+          arr[i3] -= 2.2 * dt;
+          if (arr[i3 + 1] < -0.5) { arr[i3 + 1] = 26; arr[i3] = (Math.random() - 0.5) * 60; arr[i3 + 2] = 12 - Math.random() * 110; }
+        } else {
+          arr[i3 + 1] -= (1.3 + d.seed[i] * 1.7) * dt;
+          arr[i3] += Math.sin(now + d.seed[i] * 6.3) * dt * 0.8;
+          if (arr[i3 + 1] < -0.5) { arr[i3 + 1] = 26; arr[i3] = (Math.random() - 0.5) * 60; arr[i3 + 2] = 12 - Math.random() * 110; }
+        }
+      }
+      attr.needsUpdate = true;
+    });
+  }
+
   function buildWorld() {
     roadTex = makeRoadTexture();
     var road = new THREE.Mesh(
       new THREE.PlaneGeometry(CONFIG.roadW, 700),
-      new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.88, metalness: 0.02 })
+      matRoad = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.88, metalness: 0.02 })
     );
     road.rotation.x = -Math.PI / 2;
     road.position.set(0, 0, -300);
@@ -471,7 +594,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     scene.add(road);
 
     // 路肩与地面
-    var shoulderMat = new THREE.MeshStandardMaterial({ color: 0x6b6157, roughness: 0.95 });
+    var shoulderMat = matShoulder = new THREE.MeshStandardMaterial({ color: 0x6b6157, roughness: 0.95 });
     [-1, 1].forEach(function (s) {
       var sh = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 700), shoulderMat);
       sh.rotation.x = -Math.PI / 2;
@@ -482,14 +605,14 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
 
     var ground = new THREE.Mesh(
       new THREE.PlaneGeometry(600, 900),
-      new THREE.MeshStandardMaterial({ color: 0x3d4436, roughness: 1 })
+      matGround = new THREE.MeshStandardMaterial({ color: 0x3d4436, roughness: 1 })
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(0, -0.06, -300);
     scene.add(ground);
 
     // 远处山脊（InstancedMesh：16 座山 1 次 draw call）
-    var hillMat = new THREE.MeshStandardMaterial({ color: 0x3a4358, roughness: 1, fog: true });
+    var hillMat = matHill = new THREE.MeshStandardMaterial({ color: 0x3a4358, roughness: 1, fog: true });
     hillInst = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 5), hillMat, 16);
     hillInst.frustumCulled = false;
     for (var h = 0; h < 16; h++) {
@@ -505,7 +628,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     scene.add(hillInst);
 
     // 护栏
-    var railMat = new THREE.MeshStandardMaterial({ color: 0xb9c0c7, metalness: 0.85, roughness: 0.35 });
+    var railMat = matRail = new THREE.MeshStandardMaterial({ color: 0xb9c0c7, metalness: 0.85, roughness: 0.35 });
     [-1, 1].forEach(function (s) {
       var rail = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.30, 700), railMat);
       rail.position.set(s * (CONFIG.roadW / 2 + 0.35), 0.62, -300);
@@ -514,7 +637,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     });
 
     // 立柱（InstancedMesh：44 根立柱 1 次 draw call）
-    var poleMat = new THREE.MeshStandardMaterial({ color: 0x9aa2a9, metalness: 0.7, roughness: 0.45 });
+    var poleMat = matPole = new THREE.MeshStandardMaterial({ color: 0x9aa2a9, metalness: 0.7, roughness: 0.45 });
     poleInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06, 0.06, 0.75, 6), poleMat, 44);
     poleInst.frustumCulled = false;
     for (var i = 0; i < 44; i++) {
@@ -525,8 +648,8 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     scene.add(poleInst);
 
     // 树（InstancedMesh：树干 + 树冠各 1 次 draw call）
-    var trunkMat = new THREE.MeshStandardMaterial({ color: 0x40352a, roughness: 0.95 });
-    var leafMat = new THREE.MeshStandardMaterial({ color: 0x2f4a34, roughness: 0.95 });
+    var trunkMat = matTrunk = new THREE.MeshStandardMaterial({ color: 0x40352a, roughness: 0.95 });
+    var leafMat = matLeaf = new THREE.MeshStandardMaterial({ color: 0x2f4a34, roughness: 0.95 });
     trunkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.22, 2.2, 6), trunkMat, CONFIG.treeCount);
     crownInst = new THREE.InstancedMesh(new THREE.ConeGeometry(1.5, 4.4, 7), leafMat, CONFIG.treeCount);
     trunkInst.frustumCulled = false; crownInst.frustumCulled = false;
@@ -794,7 +917,8 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     camera.updateProjectionMatrix();
 
     // 太阳跟随车前进方向，保证阴影区域覆盖
-    sunLight.position.set(state.x - 26, 22, -46);
+    var so = (THEMES[themeKey] || THEMES.dusk).sunOff;
+    sunLight.position.set(state.x + so[0], so[1], so[2]);
     sunLight.target.position.set(state.x, 0, 0);
     sunLight.target.updateMatrixWorld();
 
@@ -822,6 +946,14 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
   function loop() {
     var dt = Math.min(clock.getDelta(), 0.05);
     if (state.running) update(dt);
+    updateWeather(dt);
+    if (dayCycle) {
+      dayCycleT += dt;
+      if (dayCycleT > 18) {
+        dayCycleT = 0;
+        applyTheme(themeKey === 'dusk' ? 'night' : 'dusk', true);
+      }
+    }
     render(dt);
     adaptResolution(performance.now());
     requestAnimationFrame(loop);
@@ -841,6 +973,10 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     });
     window.addEventListener('keydown', function (e) {
       if (e.key === 'Shift' || e.key === 'n' || e.key === 'N') startNitro();
+      if (e.key === 't' || e.key === 'T') {
+        var i = (THEME_ORDER.indexOf(themeKey) + 1) % THEME_ORDER.length;
+        applyTheme(THEME_ORDER[i]);
+      }
     });
     window.addEventListener('keyup', function (e) {
       var k = e.key;
@@ -882,6 +1018,9 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     dom.padBrake = document.getElementById('padBrake');
     dom.padNitro = document.getElementById('padNitro');
     dom.nitroBar = document.getElementById('nitroBar');
+    dom.btnTheme = document.getElementById('btnTheme');
+    dom.btnWeather = document.getElementById('btnWeather');
+    dom.btnCycle = document.getElementById('btnCycle');
 
 
     initThree();
@@ -894,6 +1033,24 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    applyTheme('dusk', true);
+    setWeather('none');
+    dom.btnTheme.addEventListener('click', function () {
+      var i = (THEME_ORDER.indexOf(themeKey) + 1) % THEME_ORDER.length;
+      dayCycle = false; dom.btnCycle.classList.remove('on'); dom.btnCycle.textContent = '昼夜 关';
+      applyTheme(THEME_ORDER[i]);
+    });
+    dom.btnWeather.addEventListener('click', function () {
+      var i = (WEATHER_ORDER.indexOf(weatherKey) + 1) % WEATHER_ORDER.length;
+      setWeather(WEATHER_ORDER[i]);
+    });
+    dom.btnCycle.addEventListener('click', function () {
+      dayCycle = !dayCycle; dayCycleT = 0;
+      dom.btnCycle.classList.toggle('on', dayCycle);
+      dom.btnCycle.textContent = '昼夜 ' + (dayCycle ? '开' : '关');
+      if (dayCycle) applyTheme(themeKey === 'night' ? 'night' : 'dusk', true);
     });
 
     bindKeyboard();

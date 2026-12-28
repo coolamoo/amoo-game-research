@@ -128,3 +128,33 @@ fogNear: 60, fogFar: 260
 
 注意点：`mergeBufferGeometries` 要求所有几何的索引状态与属性集合一致（ExtrudeGeometry 非索引、Box/Cylinder 索引），
 所以统一 `toNonIndexed()` 后再合；合不上会返回 null 并打 warn。
+
+## 九、三种景色主题 + 昼夜循环 + 雨雪天气（2026-12-28，road-racer-3d）
+
+用户反馈「氮气没光晕 / 长按油门弹复制菜单 / 昼夜和日晒雨淋没了」。前两项当场修，第三项查了全部 8 次提交：
+仓库从未有过昼夜/天气/多景色的实现（`docs/next-steps.md` 里只是一条未做规划），于是按这条待办补做。
+
+**氮气光晕**：尾焰加 `THREE.PointLight(0x66ccff, 0..3.1, 9, 2)`，挂在 flames 组里（随车尾走），
+每帧 `intensity = boosting ? 2.2 + Math.random()*0.9 : 0`。材质是 MeshStandardMaterial，所以车尾有蓝光反射。
+
+**长按文本菜单**：`html,body{user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}` +
+`button,canvas{touch-action:manipulation}`，`input{-webkit-user-select:text;user-select:text}` 保留输入框可选。
+三份 HTML（road / neon / pixel）都加了。
+
+**主题表 THEMES**：dusk（黄昏，默认）/ night（夜路）/ snow（雪地），每项一套参数：
+`sky[6]` 渐变 6 色 + `glowCore/glowMid/glowR` 太阳/月亮 + `fog` + `sun/sunI/sunOff` + `hemiSky/hemiGround/hemiI` +
+`ground/shoulder/hill/leaf/trunk/road/rail/pole/road` 材质颜色 + `weather` + `exposure`。
+
+- `makeEnvTexture(theme)` 改成吃主题，换主题时重建 CanvasTexture（equirect）、`pmremGen.fromEquirectangular`
+  重算 environment（旧的 dispose）。
+- buildWorld 里把 road/肩/地/山/护栏/立柱/树干/树冠 8 个材质存成全局引用（原来是局部变量），applyTheme 直接改色。
+- 太阳位置原来写死 `state.x - 26, 22, -46`，改成 `state.x + theme.sunOff[0], ...`。
+- 换主题不改几何，所以 draw call 不涨。
+
+**昼夜循环**：按钮「昼夜 开/关」，开时每 18 秒在 dusk ↔ night 之间自动切（applyTheme(…, true) 保留当前天气）。
+**天气**：`THREE.Points` 单点云 900（雨）/700（雪）；雨斜着快落、雪慢落带 sin 横漂；
+掉到 y<0.5 就回收重置位置。**只有可见时才计 draw call（+1）**。
+按钮：`#btnTheme`（景色 黄昏/夜路/雪地，键盘 T 也切）、`#btnWeather`（无/雨/雪）、`#btnCycle`，在右上 HUD 下方。
+
+验证（headless swiftshader 390×844）：三主题截图平均亮度 155 / 45 / 174（黄昏/夜路/雪地），
+雪地默认带雪，天气按钮 无→雨→雪 循环正常，console 无报错。
