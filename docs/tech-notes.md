@@ -372,3 +372,21 @@ police/fire_red/icecream_pink/monster_orange + agata）+ hypercar。
   mpInfo 出现「双人 · 你 0/8000m · 对手 0m · 剩 150s」，各自跑动后双方里程互相刷新（1m/2m），
   无 console error（只有 favicon 404）。
 - 选车切换 hypercar/fire_red/agata 均成功 load（服务端日志有请求），无 pageerror。
+
+## 十八、联机时在自己画面里显示对手的车（2026-12-29，road-racer-3d）
+
+参考：`Mohdamju/car-tag`（PeerJS online，对手车 100ms 插值绘制）、`Nariii-DONN/CAR-GO-Multiplayer`（host 快照带 x/z）、
+`yahiathiernom-star/neon-circuit`（ghost cars：各端 10Hz 报 lane/distance/speed，在镜像位置画幽灵车）、
+`dxy/…iron-clash`（同 peerjs 房间）。
+做法（最小改动，不加新通道）：
+- 握手时多发一条 `{t:'hi', car: carIdx}` → 对方 `loadOpponentCar(idx)` 按 `CARS[idx]` 加载同一款车模
+  （沿用 4.4m 归一化 / 居中贴地 / Draco 逻辑，失败回退 `buildCar(0x22c55e)` 绿色简易车）。
+- `s` 报文加 `x`（横向坐标，两位小数），收端记 `mp.oppX`。
+- `update()` 末尾按 `odz = state.dist - mp.oppDist` 把对手车放到世界 z（前进方向是 −z，正值=在我后方），
+  只在 `-180 < odz < 2.5` 时可见（太远雾里看不见、太近会在镜头后面穿帮）。
+- HUD 双人行从「对手 xxx m」改成领先/落后距离：「双人 · 你 1/8000m · 你领先 1m · 剩 150s」。
+- 对手车是真实车模（不是半透明幽灵），车头朝向固定；没做车轮转动/碰撞（撞对手车不判定，仍只撞交通车）。
+
+验证（本地双页面 + 无头 Chromium，临时暴露 window.__opp 后已删）：
+A 创建 OPP88、B 加入 → 双方 `oppCar.visible=true`，`z` 一个 +0.76（在后方）、一个 −0.24（在前方）；
+A 改选「烈焰红」(idx 1) 再开局 → B 这边 `oppCarIdx = 1`，说明车模按对方选的车同步；无 pageerror。
