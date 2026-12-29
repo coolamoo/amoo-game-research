@@ -59,7 +59,7 @@
   <div class="card"><div class="k">SPEED</div><div class="v"><span id="kmh">0</span><span style="font-size:11px;color:#93a3b3"> km/h</span></div></div>
   <div class="card"><div class="k">GEAR</div><div class="v" id="gear">N</div></div>
   <div class="card"><div class="k">DIST</div><div class="v"><span id="dist">0</span><span style="font-size:11px;color:#93a3b3"> m</span></div></div>
-  <div class="hudline"><span class="envinfo" id="mpInfo" style="display:none"></span><span class="envinfo" id="envInfo">黄昏</span><button class="mutebtn" id="btnMute">声音 开</button></div>
+  <div class="hudline"><span class="envinfo" id="mpInfo" style="display:none"></span><span class="envinfo" id="envInfo">黄昏</span><span class="envinfo" id="driftInfo" style="display:none">漂移蓄力</span><button class="mutebtn" id="btnMute">声音 开</button></div>
 </div>
 
 <div class="nitro" id="nitroBar"><i></i></div>
@@ -1450,6 +1450,11 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       dom.nitroBar.querySelector('i').style.width = Math.round(state.nitro * 100) + '%';
       dom.nitroBar.className = 'nitro' + (state.nitro >= 0.3 ? ' ready' : '') + (state.driftCharge > 0.1 ? ' charging' : '');
     }
+    if (dom.driftInfo) {
+      var dc = state.driftCharge > 0.1 && state.running;
+      dom.driftInfo.style.display = dc ? '' : 'none';
+      if (dc) dom.driftInfo.textContent = '漂移蓄力 ' + Math.round(state.nitro * 100) + '%';
+    }
     if (dom.mpInfo) {
       dom.mpInfo.style.display = mp.active ? '' : 'none';
       if (mp.active) {
@@ -1482,7 +1487,8 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
         state.driftCharge = 1;
       }
       if (sdir !== state.driftDir) { state.driftDir = sdir; state.lastFlipT = nowSec; }
-    } else {
+    } else if (nowSec - state.lastFlipT > 1.5) {
+      // 松手后隔太久才忘掉上一个方向（不能一松手就清零：手机上按/松之间有帧空档，会把摆动判断废掉）
       state.driftDir = 0;
     }
     if (state.driftCharge > 0) state.driftCharge = Math.max(0, state.driftCharge - dt * 0.9);
@@ -1527,7 +1533,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     // 车身姿态
     if (carGroup) {
       carGroup.position.x = state.x;
-      carGroup.rotation.y = Math.PI - state.heading * 0.9;
+      carGroup.rotation.y = Math.PI - state.heading * 0.9 - ((state.driftCharge > 0.1) ? state.driftDir * 0.30 : 0);
       carGroup.rotation.z = -state.heading * 0.06 * clamp(state.v / 30, 0, 1);
     }
 
@@ -1789,6 +1795,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     dom.padNitro = document.getElementById('padNitro');
     dom.nitroBar = document.getElementById('nitroBar');
     dom.envInfo = document.getElementById('envInfo');
+    dom.driftInfo = document.getElementById('driftInfo');
     dom.btnMute = document.getElementById('btnMute');
     dom.carSelect = document.getElementById('carSelect');
     dom.mpCode = document.getElementById('mpCode');
