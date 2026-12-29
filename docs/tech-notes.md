@@ -408,3 +408,23 @@ A 改选「烈焰红」(idx 1) 再开局 → B 这边 `oppCarIdx = 1`，说明�
 
 数值验证（合成 10Hz 快照 7.8m/条）：16ms 步进的取样为 28.08→29.33→30.58… 每步恒定 1.25m（=78m/s），
 不再出现「停 0.1s 再跳 7.8m」。
+
+## 二十、手机自带浏览器没有 WebRTC → 联机改走 MQTT 中继（2026-12-30，road-racer-3d）
+
+用户截图：输入口令 321 点加入，提示「联机出错：browser-incompatible」。
+查 PeerJS 1.5.4 源码：`!supports.audioVideo && !supports.data` 时才报 browser-incompatible，
+而 `supports()` 里 `if (!t.webRTC) return t;`、`isWebRTCSupported = typeof RTCPeerConnection !== 'undefined'`。
+→ 结论：那台手机的自带浏览器（com.android.browser）**没有 RTCPeerConnection**，用不了 WebRTC。
+手机上也只有这一个浏览器（vscreen apps 只看到 浏览器）。
+
+**做法**：联机统一改走公共 MQTT（WebSocket）中继，不再用 PeerJS：
+- CDN 加 `mqtt@5.10.1/dist/mqtt.min.js`；删掉 peerjs script（代码里不再有 new Peer）。
+- `mpMqttStart(code, role)`：`mqtt.connect('wss://broker.emqx.io:8084/mqtt', {clientId: 随机 cid, keepalive: 30})`，
+  topic = `amoo-racer/<CODE>`，同一口令 = 同一 topic = 同一房间；payload `{c: cid, m: 报文}`，自己的 c 直接忽略。
+- 握手：订阅成功后每 700ms 发一条 `{t:'ping',car}` 直到「收到对方任意一条消息」→ 记 connected、清定时器、
+  发 `{t:'hi',car}`、倒数 3-2-1-GO。已 connected 的一方收到 ping 也回一条 `hi`（否则后进来的人永远收不到消息，会卡住）。
+- `mp.conn` 变成一个 shim `{open:true, send(obj){cli.publish(...)}}`，原来的 mpSend/mpOnData 一行没改。
+- mpCleanup 里 `mqttClient.end(true)`。
+
+**验证**（本地双页面 + 无头）：把 window.RTCPeerConnection 删掉（模拟手机浏览器）→ 双方走「中继」，
+都能倒计时开局、HUD 里程互刷；不删（有 WebRTC 的 Chrome）同样能连（现在大家都用中继）。

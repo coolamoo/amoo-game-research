@@ -88,7 +88,7 @@
 </div>
 <div id="countBox"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.149.0/examples/jsm/"}}
 </script>
@@ -1160,6 +1160,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
   var mp = { active: false, role: '', code: '', peer: null, conn: null,
              oppDist: 0, oppX: 0, oppDone: false, meDone: false, timeLeft: 0, cdTimer: null, sendT: 0 };
   var oppCar = null, oppCarIdx = -1;
+  var mqttClient = null;   // 浏览器不支持 WebRTC 时的 MQTT 中继（wss://broker.emqx.io:8084/mqtt）
   // 对手的里程/横向快照缓冲 + 插值（参考 car-tag「其它车画在 100ms 之前、两次快照间插值」）
   var oppBuf = [];
   var OPP_DELAY = 0.12;   // 秒：渲染 120ms 前的对手状态
@@ -1220,6 +1221,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     if (mp.cdTimer) { clearInterval(mp.cdTimer); mp.cdTimer = null; }
     if (mp.conn) { try { mp.conn.close(); } catch (e) {} mp.conn = null; }
     if (mp.peer) { try { mp.peer.destroy(); } catch (e) {} mp.peer = null; }
+    if (mqttClient) { try { mqttClient.end(true); } catch (e) {} mqttClient = null; }
     mp.active = false; mp.meDone = false; mp.oppDone = false; mp.oppDist = 0; oppBuf = [];
     var cb = document.getElementById('countBox'); if (cb) cb.style.display = 'none';
     if (dom.mpInfo) dom.mpInfo.style.display = 'none';
@@ -1228,50 +1230,54 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
   }
 
   function mpHost() {
-    if (typeof Peer === 'undefined') { mpMsg('联机库没加载上（网络问题），刷新再试'); return; }
     var code = mpNormCode(dom.mpCode.value);
     if (code.length < 3) { mpMsg('口令至少 3 位字母数字'); return; }
     mpCleanup(true);
-    mp.code = code; mp.role = 'host';
     dom.mpCode.value = code;
-    mpMsg('正在创建房间 ' + code + ' …');
-    var peer = new Peer('amoo-racer-' + code, { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] } });
-    mp.peer = peer;
-    peer.on('open', function () { mpMsg('房间已创建，口令 ' + code + '，等对手输入同一口令加入…'); });
-    peer.on('connection', function (conn) {
-      mp.conn = conn;
-      conn.on('open', function () { mpSend({ t: 'hi', car: carIdx }); mpMsg('对手已连接，准备开始…'); mpGoCountdown(); });
-      conn.on('data', mpOnData);
-      conn.on('close', function () { if (mp.active && !mp.meDone) mpMsg('对手断线了'); });
-    });
-    peer.on('error', mpOnErr);
+    mpMqttStart(code, 'host');
   }
 
   function mpJoin() {
-    if (typeof Peer === 'undefined') { mpMsg('联机库没加载上（网络问题），刷新再试'); return; }
     var code = mpNormCode(dom.mpCode.value);
     if (code.length < 3) { mpMsg('口令至少 3 位字母数字'); return; }
     mpCleanup(true);
-    mp.code = code; mp.role = 'guest';
     dom.mpCode.value = code;
-    mpMsg('正在连接 ' + code + ' …');
-    var peer = new Peer({ config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] } });
-    mp.peer = peer;
-    peer.on('open', function () {
-      var conn = peer.connect('amoo-racer-' + code, { reliable: true });
-      mp.conn = conn;
-      conn.on('open', function () { mpSend({ t: 'hi', car: carIdx }); mpMsg('已连上，准备开始…'); mpGoCountdown(); });
-      conn.on('data', mpOnData);
-    });
-    peer.on('error', mpOnErr);
+    mpMqttStart(code, 'guest');
   }
 
-  function mpOnErr(err) {
-    var t = (err && err.type) || '';
-    if (t === 'unavailable-id') mpMsg('这个口令已经有人用了，换一个');
-    else if (t === 'peer-unavailable') mpMsg('没找到这个口令的房间（对方还没创建，或口令打错）');
-    else if (t === 'network' || t === 'server-error') mpMsg('连不上联机服务器（网络被限），换个网络再试');
-    else mpMsg('联机出错：' + (t || err));
+  function mpMqttStart(code, role) {
+    if (typeof mqtt === 'undefined') { mpMsg('这个浏览器不支持 WebRTC，备用联机库也没加载上'); return; }
+    if (mqttClient) { try { mqttClient.end(true); } catch (e) {} mqttClient = null; }
+    var topic = 'amoo-racer/' + code;
+    var cid = 'amoo' + Math.random().toString(16).slice(2, 10);
+    mp.code = code; mp.role = role;
+    mpMsg('正在连接中继服务器…');
+    var cli = mqtt.connect('wss://broker.emqx.io:8084/mqtt', { clientId: cid, keepalive: 30 });
+    mqttClient = cli;
+    var connected = false, pingTimer = null;
+    function pub(m) { try { cli.publish(topic, JSON.stringify({ c: cid, m: m })); } catch (e) {} }
+    cli.on('connect', function () {
+      cli.subscribe(topic, function () {
+        mp.conn = { open: true, send: function (obj) { cli.publish(topic, JSON.stringify({ c: cid, m: obj })); } };
+        mpMsg((role === 'host' ? '房间已创建（中继）' : '正在连接（中继）') + ' · 口令 ' + code + '，等对手…');
+        pub({ t: 'ping', car: carIdx });
+        pingTimer = setInterval(function () { if (!connected) pub({ t: 'ping', car: carIdx }); }, 700);
+      });
+    });
+    cli.on('error', function (e) { mpMsg('中继连接出错：' + ((e && e.message) || e)); });
+    cli.on('message', function (tp, payload) {
+      var j; try { j = JSON.parse(payload.toString()); } catch (e) { return; }
+      if (!j || j.c === cid || !j.m) return;
+      if (!connected) {
+        connected = true;
+        if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+        mpSend({ t: 'hi', car: carIdx });
+        mpGoCountdown();
+        return;
+      }
+      if (j.m.t === 'ping') { mpSend({ t: 'hi', car: carIdx }); return; }  // 已经连上也要回一声，后来的那方才能收到消息
+      mpOnData(j.m);
+    });
   }
 
   function mpGoCountdown() {
