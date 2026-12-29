@@ -444,3 +444,11 @@ A 改选「烈焰红」(idx 1) 再开局 → B 这边 `oppCarIdx = 1`，说明�
 
 验证（无头，临时暴露 __carinfo 后已删）：默认 5 mesh（muscle_body/wheel_*）→ 选 5 号后 34 mesh（Hypercar_*）→
 reload 后仍是 34 mesh、select 值 5。修好了。
+
+## 二十二、对手车没有影子（2026-12-30，road-racer-3d）
+
+`loadOpponentCar()` 的 traverse 里只换了材质，没开 `castShadow / receiveShadow`（玩家车 `loadPlayerCar` 里是有的），
+所以对手车光秃秃没影子。补上 `o.castShadow = true; o.receiveShadow = true;`
+（回退的 `buildCar(0x22c55e)` 本来就带 shadow，没动）。
+
+验证：双页面联机后两边 `oppCar` 都 5 个 mesh、5 个 castShadow=true、visible=true。

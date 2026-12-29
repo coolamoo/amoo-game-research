@@ -1197,6 +1197,8 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       model.position.z -= (box.min.z + box.max.z) / 2;
       model.traverse(function (o) {
         if (!o.isMesh) return;
+        o.castShadow = true;      // 对手车也要投影（和玩家车一样）
+        o.receiveShadow = true;
         var src = o.material || {};
         o.material = new THREE.MeshStandardMaterial({
           map: src.map || null,
