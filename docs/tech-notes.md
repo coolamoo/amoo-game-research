@@ -390,3 +390,21 @@ police/fire_red/icecream_pink/monster_orange + agata）+ hypercar。
 验证（本地双页面 + 无头 Chromium，临时暴露 window.__opp 后已删）：
 A 创建 OPP88、B 加入 → 双方 `oppCar.visible=true`，`z` 一个 +0.76（在后方）、一个 −0.24（在前方）；
 A 改选「烈焰红」(idx 1) 再开局 → B 这边 `oppCarIdx = 1`，说明车模按对方选的车同步；无 pageerror。
+
+## 十九、对手车残影/跳动：快照缓冲 + 120ms 延迟插值（2026-12-30，road-racer-3d）
+
+用户：「看前面领先的车有残影」。原因：对手位置来自 10Hz 的 `s` 报文（每 0.1s 一个 d）——
+两次报文之间对方车停在原地、下一条报文一到就跳 7.8m（78m/s × 0.1s），所以看上去像拖影/残影。
+
+**解法（开源标准做法）**：
+- `Mohdamju/car-tag`："other cars are drawn 100 ms in the past and interpolated between updates"
+- `Nariii-DONN/CAR-GO-Multiplayer`："smooth 60fps entity interpolation of binary network snapshots"
+- benryandev 的 three.js 多人地图：150ms interpolation on the client
+
+实现：`oppBuf` 存每条 `{t(performance.now/1000), d, x}`（最多 60 条、清 1.5s 前的）；
+`sampleOpp()` 取 `now - OPP_DELAY(0.12s)` 时刻，落在两条之间就线性插值 d 和 x；
+`update()` 里渲染用 `sp.d/sp.x` 算 `odz = state.dist - sp.d`（不再直接用最新报文）。
+保留 `mp.oppDist` 原始最新值给 HUD/胜负判断用；mpCleanup/mpBeginRace 清缓冲。
+
+数值验证（合成 10Hz 快照 7.8m/条）：16ms 步进的取样为 28.08→29.33→30.58… 每步恒定 1.25m（=78m/s），
+不再出现「停 0.1s 再跳 7.8m」。
