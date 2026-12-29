@@ -452,3 +452,16 @@ reload 后仍是 34 mesh、select 值 5。修好了。
 （回退的 `buildCar(0x22c55e)` 本来就带 shadow，没动）。
 
 验证：双页面联机后两边 `oppCar` 都 5 个 mesh、5 个 castShadow=true、visible=true。
+
+## 二十三、氮气不再自动回充：要「左右左右」漂移才攒（2026-12-30，road-racer-3d）
+
+用户：氮气一直按就无限有，需要像马里奥赛车那样左右左右漂移才涨氮气条，不摆就不涨。
+- 删掉 `state.nitro = Math.min(1, state.nitro + dt * 0.16)` 自动回充（这是无限氮气的根源）。
+- 新增摆动检测（`update()` 内）：取当前方向输入 `sdir = (right?1:0)-(left?1:0)`，
+  记录 `state.driftDir` 和每次变向时间 `state.lastFlipT`；**方向反向 && 0.9s 内 && 车速 > 18 m/s** → `nitro += 0.06`，
+  并置 `state.driftCharge = 1`（视觉/声音用，按 dt×0.9 衰减）。始终同一方向或不打方向 → 不涨。
+- 手感反馈：`#nitroBar` 加 `.charging` 类（金黄描边+外发光）在蓄力时亮一下；胎噪声 `skid` 在 driftCharge > 0.3 时也响。
+- 提示文案改成「氮气要『左右左右』来回打方向漂移才攒，攒够 30% 按 Shift /「氮气」」。
+- 每摆一次 0.06，攒到 0.3 可放需要 5 次反向（约 1.2 秒左右的来回摆）。
+
+验证（无头）：按住油门 16s → 氮气 0%（122 km/h）；左右左右摆 8 遍 → 54%，条子带 charging；只按住左 1.5s → 仍 54%（不涨）。

@@ -31,6 +31,7 @@
   .nitro{position:fixed;left:12px;right:12px;bottom:calc(156px + env(safe-area-inset-bottom, 0px));height:8px;background:rgba(10,14,20,.7);border:1px solid rgba(120,90,255,.35);border-radius:5px;overflow:hidden;z-index:5}
   .nitro i{display:block;height:100%;width:0;background:linear-gradient(90deg,#5b6cff,#7b5cff);transition:width .1s linear}
   .nitro.ready i{background:linear-gradient(90deg,#ffb300,#ffe066)}
+  .nitro.charging{border-color:rgba(255,225,90,.95);box-shadow:0 0 10px rgba(255,225,90,.55)}
   .pad button.nitrobtn{border-color:rgba(120,90,255,.55)}
   .pad button{background:rgba(18,24,31,.82);border:1px solid rgba(255,255,255,.14);color:#eef4f9;border-radius:12px;padding:18px 0;font-size:16px;font-weight:800}
   .pad button:active{background:rgba(60,72,86,.92)}
@@ -73,7 +74,7 @@
 
 <div class="overlay" id="overlay">
   <div id="title" style="font-size:24px;font-weight:900;letter-spacing:3px">公路飞驰</div>
-  <div class="sub" id="tips">按住 ↑ / W 踩油门，↓ / S 刹车，← → 转向，Shift 氮气<br>手机按住下方「油门」「刹车」「氮气」</div>
+  <div class="sub" id="tips">按住 ↑ / W 踩油门，↓ / S 刹车，← → 转向<br>氮气要「左右左右」来回打方向漂移才攒，攒够 30% 按 Shift / 「氮气」</div>
   <div class="carsel"><span>选车</span><select id="carSelect"></select></div>
   <button class="btn" id="startBtn">上路</button>
   <div class="mpbox">
@@ -143,6 +144,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     steer: 0,
     dist: 0,
     nitro: 0, nitroT: 0,
+    driftDir: 0, lastFlipT: 0, driftCharge: 0,   // 左右摆动漂移攒氮气用
     drift: 0,
     board: [],
     last: 0,
@@ -1126,7 +1128,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     audio.eFilter.frequency.value = 340 + r * 1500;
     var eg = state.running ? (0.035 + r * 0.085) : 0;
     audio.eGain.gain.value += (eg - audio.eGain.gain.value) * Math.min(1, 8 * dt);
-    var sk = (state.running && actions.brake && state.v > 8) ? (0.09 + 0.11 * r) : 0;
+    var sk = (state.running && ((actions.brake && state.v > 8) || state.driftCharge > 0.3)) ? (0.09 + 0.11 * r) : 0;
     audio.skidG.gain.value += (sk - audio.skidG.gain.value) * Math.min(1, 10 * dt);
     var nt = (state.running && state.nitroT > 0) ? 0.16 : 0;
     audio.nitroG.gain.value += (nt - audio.nitroG.gain.value) * Math.min(1, 12 * dt);
@@ -1374,7 +1376,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     state.running = true;
     state.v = 0; state.x = 0; state.heading = 0; state.steer = 0;
     state.dist = 0; state.drift = 0; state.last = 0;
-    state.nitro = 0; state.nitroT = 0;
+    state.nitro = 0; state.nitroT = 0; state.driftDir = 0; state.driftCharge = 0;
     if (carGroup) { carGroup.position.set(0, 0, 0); carGroup.rotation.set(0, Math.PI, 0); }
     for (var i = 0; i < trafficCars.length; i++) {
       trafficCars[i].x = i % 2 ? 3.5 : -3.5;
@@ -1446,7 +1448,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     dom.gear.textContent = gearOf(state.v);
     if (dom.nitroBar) {
       dom.nitroBar.querySelector('i').style.width = Math.round(state.nitro * 100) + '%';
-      dom.nitroBar.className = 'nitro' + (state.nitro >= 0.3 ? ' ready' : '');
+      dom.nitroBar.className = 'nitro' + (state.nitro >= 0.3 ? ' ready' : '') + (state.driftCharge > 0.1 ? ' charging' : '');
     }
     if (dom.mpInfo) {
       dom.mpInfo.style.display = mp.active ? '' : 'none';
@@ -1471,7 +1473,19 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
 
     // 氮气：慢慢回充，按下消耗 0.3 条、2 秒内加速
     if (state.nitroT > 0) state.nitroT = Math.max(0, state.nitroT - dt);
-    state.nitro = Math.min(1, state.nitro + dt * 0.16);
+    // 氮气不再自动回充：像马里奥赛车那样「左右左右」来回打方向（漂移摆动）才涨氮气条
+    var sdir = (actions.right ? 1 : 0) - (actions.left ? 1 : 0);
+    var nowSec = performance.now() / 1000;
+    if (sdir !== 0) {
+      if (state.driftDir !== 0 && sdir !== state.driftDir && state.v > 18 && (nowSec - state.lastFlipT) < 0.9) {
+        state.nitro = Math.min(1, state.nitro + 0.06);
+        state.driftCharge = 1;
+      }
+      if (sdir !== state.driftDir) { state.driftDir = sdir; state.lastFlipT = nowSec; }
+    } else {
+      state.driftDir = 0;
+    }
+    if (state.driftCharge > 0) state.driftCharge = Math.max(0, state.driftCharge - dt * 0.9);
     var boosting = state.nitroT > 0;
     var vTop = boosting ? CONFIG.vMax * 1.42 : CONFIG.vMax;
 
@@ -1838,7 +1852,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     dom.startBtn.onclick = function () {
       mpCleanup();
       dom.title.textContent = '公路飞驰';
-      dom.tips.textContent = '按住 ↑ / W 踩油门，↓ / S 刹车，← → 转向，Shift 氮气\n手机按住下方「油门」「刹车」「氮气」';
+      dom.tips.textContent = '按住 ↑ / W 踩油门，↓ / S 刹车，← → 转向\n氮气要「左右左右」来回打方向漂移才攒，攒够 30% 按 Shift / 「氮气」';
       initAudio();
       if (audio && audio.ctx.state === 'suspended') audio.ctx.resume();
       reset();
