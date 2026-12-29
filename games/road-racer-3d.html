@@ -958,8 +958,9 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     buildTrafficInstanced([0x2f3a45, 0x8d9095, 0x1d4a63, 0x6a3f2a, 0xd8d2c4, 0x394b2f]);
   }
 
-  var dracoLoader = null;
+  var dracoLoader = null, playerCarToken = 0;
   function loadPlayerCar(url, useDraco) {
+    var token = ++playerCarToken;
     url = url || CONFIG.carURL;
     if (carGroup) { scene.remove(carGroup); carGroup = null; }
     wheels = [];
@@ -972,6 +973,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       loader.setDRACOLoader(dracoLoader);
     }
     loader.load(url, function (gltf) {
+      if (token !== playerCarToken) return;
       var model = gltf.scene;
       // 不同车模长短不一：按车长归一化到 4.4m，居中并贴地
       var box = new THREE.Box3().setFromObject(model);
@@ -1007,6 +1009,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
         for (var wi = 0; wi < 4; wi++) if (nm.indexOf(sides[wi]) >= 0) { wheels.push(o); break; }
       });
     }, undefined, function () {
+      if (token !== playerCarToken) return;
       carGroup = buildCar(0xb3202a, true);
       carGroup.rotation.y = Math.PI;
       scene.add(carGroup);
@@ -1779,6 +1782,10 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     dom.mpInfo = document.getElementById('mpInfo');
 
 
+    // 先把上次选的车读出来（buildWorld 里就要按它加载），否则刷新后会退回默认肌肉蓝
+    carIdx = parseInt(load('roadrace.car', 0), 10) || 0;
+    if (carIdx < 0 || carIdx >= CARS.length) carIdx = 0;
+
     initThree();
     buildWorld();
     state.board = load('roadrace.board', []);
@@ -1814,8 +1821,6 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
       o.value = String(i); o.textContent = c.label;
       dom.carSelect.appendChild(o);
     });
-    carIdx = parseInt(load('roadrace.car', 0), 10) || 0;
-    if (carIdx < 0 || carIdx >= CARS.length) carIdx = 0;
     dom.carSelect.value = String(carIdx);
     dom.carSelect.onchange = function () {
       carIdx = parseInt(dom.carSelect.value, 10) || 0;

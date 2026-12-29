@@ -428,3 +428,19 @@ A 改选「烈焰红」(idx 1) 再开局 → B 这边 `oppCarIdx = 1`，说明�
 
 **验证**（本地双页面 + 无头）：把 window.RTCPeerConnection 删掉（模拟手机浏览器）→ 双方走「中继」，
 都能倒计时开局、HUD 里程互刷；不删（有 WebRTC 的 Chrome）同样能连（现在大家都用中继）。
+
+## 二十一、选车后自己还是默认肌肉蓝（2026-12-30，road-racer-3d）
+
+现象：A 选超跑、B 选警车，双方看到的「对手车」都对，但各自自己开的都是默认肌肉蓝。
+根因（两个）：
+1. `init()` 里 `buildWorld()` 调 `loadPlayerCar(CARS[carIdx].url)` 在先，`carIdx = load('roadrace.car')` 读存档在后
+   → 刷新页面时先按 0 号肌肉蓝加载，之后只改了 `<select>` 的显示值，没重新加载车 → 自己的车回退成默认。
+   （对手车走 `hi` 报文的 carIdx，所以对方的视角一直是对的。）
+2. `loadPlayerCar` 没有请求令牌：先发的请求（CDN 肌肉蓝）晚回来会把后选的车型覆盖掉。
+
+修：
+- 把 `carIdx = parseInt(load('roadrace.car',0),10)` 挪到 `initThree()/buildWorld()` 之前（下拉框那处重复读取删掉，只留下 `carSelect.value = carIdx`）。
+- `loadPlayerCar` 加 `playerCarToken`：每次调用 `++token`，回调里 `if (token !== playerCarToken) return;`（error 回调也一样）。
+
+验证（无头，临时暴露 __carinfo 后已删）：默认 5 mesh（muscle_body/wheel_*）→ 选 5 号后 34 mesh（Hypercar_*）→
+reload 后仍是 34 mesh、select 值 5。修好了。
