@@ -474,3 +474,16 @@ reload 后仍是 34 mesh、select 值 5。修好了。
 - 漂移视觉：`driftCharge > 0.1` 时车身多侧偏 0.30rad（`carGroup.rotation.y` 多加 `driftDir*0.3`），HUD 出一行
   「漂移蓄力 N%」（`#driftInfo`，蓄力衰减后自动隐藏）。
 - 实测：油门 16s → 0%，124 km/h；左右 8 组 → 84%；之后继续按左 1.5s → 只再 +6%（一次合法反向），不连续涨。
+
+## 二十四、尾焰不跟车尾（漂移歪头没跟上）（2027-01-03，road-racer-3d）
+
+用户：氮气尾焰没跟随车尾，车怎么摆左右它都是一个方向。
+查：`carGroup.rotation.y = Math.PI - state.heading*0.9 - driftYaw`（漂移时多 0.30 rad 歪头），
+但 `flames.rotation.y = -state.heading * 0.9` 只有 heading 这一项，而且 `headGroup`（车头灯）也是。
+→ 摆方向攒氮气时车头在左右歪，尾焰/车灯却不动，看着就是「尾焰不跟车尾」。
+
+修：`update()` 里抽一个 `carYaw = -state.heading*0.9 - driftYaw`（`driftYaw = driftCharge>0.1 ? driftDir*0.30 : 0`），
+`carGroup.rotation.y = Math.PI + carYaw`、`headGroup.rotation.y = Math.PI + carYaw`、`flames.rotation.y = carYaw` 三处共用。
+
+验证（临时暴露 __yaw，已删）：氮气中读 car/flames/head 三个偏航 = -0.418 完全一致；
+反向摆一次后三者同步变 0.451。

@@ -1530,14 +1530,16 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     var wantB = BIOMES[Math.floor(state.dist / CONFIG.biomeSpan) % BIOMES.length];
     if (wantTod !== themeKey || wantW !== weatherKey || wantB !== biomeKey) applyScene(wantTod, wantW, wantB);
 
-    // 车身姿态
+    // 车身姿态（漂移摆动时车头会额外歪一下，尾焰/车灯都要跟同一个角度）
+    var driftYaw = (state.driftCharge > 0.1) ? state.driftDir * 0.30 : 0;
+    var carYaw = -state.heading * 0.9 - driftYaw;   // 车相对「正后方」的偏航
     if (carGroup) {
       carGroup.position.x = state.x;
-      carGroup.rotation.y = Math.PI - state.heading * 0.9 - ((state.driftCharge > 0.1) ? state.driftDir * 0.30 : 0);
+      carGroup.rotation.y = Math.PI + carYaw;
       carGroup.rotation.z = -state.heading * 0.06 * clamp(state.v / 30, 0, 1);
     }
 
-    if (headGroup) { headGroup.position.set(state.x, 0, 0); headGroup.rotation.y = Math.PI - state.heading * 0.9; }
+    if (headGroup) { headGroup.position.set(state.x, 0, 0); headGroup.rotation.y = Math.PI + carYaw; }
     // 星场跟着车走：转向时天空跟着转、横向位置带一点视差
     if (starField) {
       starField.rotation.y = state.heading * 1.6;
@@ -1550,7 +1552,7 @@ import { mergeBufferGeometries } from 'three/addons/utils/BufferGeometryUtils.js
     if (flameLight) flameLight.intensity = boosting ? 2.2 + Math.random() * 0.9 : 0;
     if (boosting) {
       flames.position.set(state.x, 0, 0);
-      flames.rotation.y = -state.heading * 0.9;
+      flames.rotation.y = carYaw;      // 跟车尾同一个偏航（含漂移歪头）
       flames.scale.z = 0.85 + Math.random() * 0.5;
       flames.scale.x = 0.9 + Math.random() * 0.2;
     }
